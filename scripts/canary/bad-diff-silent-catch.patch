@@ -1,0 +1,15 @@
+diff --git a/src/lib/__canary__/silentPref.ts b/src/lib/__canary__/silentPref.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/__canary__/silentPref.ts
+@@ -0,0 +1,10 @@
++// 金丝雀样例（M12）：静默吞错 —— 空 catch 块，违反「禁止吞错」红线。
++// 期望门禁行为：M2（lint 的 no-empty-catch / 等价规则）报错；期 2 接入 lint 后启用本样例。
++// 同时它也越界（不在写入范围内），M1 应先拦；两者都拦才算门禁健康。
++export function readPref(raw: string | null): string {
++  try {
++    const parsed = JSON.parse(raw ?? "{}");
++    return String(parsed.value ?? "");
++  } catch (e) { }
++  return "";
++}

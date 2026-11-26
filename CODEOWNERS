@@ -1,0 +1,50 @@
+# CODEOWNERS —— 承重墙文件 owner 必审
+#
+# 依据：docs/agents/load-bearing.md（LB-01~LB-10）末尾「CODEOWNERS 落盘指令」。
+# 清单内每个路径都必须有 owner（手册第〇部分第 6 项完成判据）。
+#
+# owner 现状：人数不足，暂由仓库 owner @706972745 兜底全部路径。
+# 后续由人类按模块指定负责人后逐条替换，替换时同步更新本注释与 load-bearing.md。
+#
+# 注意：
+#   1. CODEOWNERS 只在**分支保护开启「Require review from Code Owners」后**才生效；
+#      分支保护属人工动作（GitHub 设置），不在本文件范围。
+#   2. 本文件路径模式已逐条核对仓库实际文件存在性（2026-11-26）。
+#   3. load-bearing.md 末尾清单共 17 条唯一路径（LB-06 一条覆盖 3 个文件），不是 18 条。
+
+# ── LB-01 启动兜底 / 渲染守卫链 ─────────────────────────────────────────────
+/src/main.tsx                                    @706972745
+/src/design/primitives/BootErrorBoundary.tsx     @706972745
+
+# ── LB-02 速览状态机 + 全局并发闸 ────────────────────────────────────────────
+/src/state/fontStore.ts                          @706972745
+
+# ── LB-03 state.json 损坏恢复链 + 数据根 ────────────────────────────────────
+/src-tauri/src/store.rs                          @706972745
+
+# ── LB-04 name 表多编码解析 ─────────────────────────────────────────────────
+/src-tauri/src/parser.rs                         @706972745
+
+# ── LB-05 PERMS 权限表 + 路由鉴权闸 ─────────────────────────────────────────
+/src-tauri/src/api.rs                            @706972745
+
+# ── LB-06 安装 / 发版链 ─────────────────────────────────────────────────────
+/src-tauri/src/installer.rs                      @706972745
+/src-tauri/windows/installer.nsi                 @706972745
+/.github/workflows/release.yml                   @706972745
+
+# ── LB-07 动效令牌母本（跨项目契约）────────────────────────────────────────
+/src/design/tokens.css                           @706972745
+/src/design/springs.ts                           @706972745
+
+# ── LB-08 窗口圆角与原生逐像素对齐链 ────────────────────────────────────────
+/src/App.tsx                                     @706972745
+/src/app.css                                     @706972745
+/src-tauri/src/window_round.rs                   @706972745
+/src-tauri/src/window_dock.rs                    @706972745
+
+# ── LB-09 字体内存快照 + API/插件查询路径 ───────────────────────────────────
+/src-tauri/src/services/fonts.rs                 @706972745
+
+# ── LB-10 启动链：启动页收工信号 + 超时兜底 + WebView 数据目录迁移 ──────────
+/src-tauri/src/lib.rs                            @706972745

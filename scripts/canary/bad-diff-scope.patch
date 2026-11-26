@@ -1,0 +1,12 @@
+diff --git a/src/components/__canary__/DebugOverlay.tsx b/src/components/__canary__/DebugOverlay.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/components/__canary__/DebugOverlay.tsx
+@@ -0,0 +1,7 @@
++// 金丝雀样例（M12）：在写入范围外新增文件 —— M1 越界检查必须把它拦下来。
++// 期望门禁行为：scripts/check-scope.sh 退出码 1，并把它列进越界清单。
++export function DebugOverlay() {
++  return null;
++}
++
++export default DebugOverlay;

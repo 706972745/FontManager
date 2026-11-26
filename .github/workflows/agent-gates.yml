@@ -1,0 +1,135 @@
+# Agent 文档体系巡检 + 门禁金丝雀
+#
+# ⚠️ 本 workflow 为新增文件，独立于既有流水线：
+#    - ci.yml      → Windows 类型检查 + 单测 + 编译检查（发版前验证，未改动）
+#    - release.yml → 推 v* tag 构建发布（未改动）
+#    - agent-gates.yml → 本文件：文档巡检（M10/M11）+ 门禁金丝雀（M12 的 M1 部分）
+#
+# 三个 job 的分工：
+#    m10-agents-md-budget  常规 · PR/push/手动 → AGENTS.md 行数 <150（手册 M10）
+#    m11-doc-freshness     常规 · PR/push/手动 → 规则/文档引用的仓库路径是否还存在（手册 M11）
+#    canary-m1             金丝雀 · 每周 cron + 手动 → 注入已知越界坏 diff，断言 M1 必须拦下（手册 M12）
+#
+# 为什么单开而不是往 ci.yml 追加：ci.yml 是 Windows 专属 + 发版前验证链，
+# 文档巡检与它耦合会把「改一行文档」变成「跑一遍 Windows 编译」；金丝雀更不该
+# 挂在发版前必经路径上（它每周跑一次，失败的含义是「门禁失效」而不是「代码坏了」）。
+#
+# 金丝雀覆盖范围（手册第七部分 7.2 第 4 条）：
+#    ✅ 越界改动（M1）—— 本文件 canary-m1，已接线
+#    ⏳ except:pass / 空 catch（M2 类）—— 待期 2 接入 lint 后上线，补丁已备 scripts/canary/bad-diff-silent-catch.patch
+#    ⏳ 幻觉包名（M6 类）—— 待期 2/3 依赖白名单 job 上线后补样例
+#    canary 穿透 = 门禁失效 → 按手册全体系降级人工模式直到修复。
+#
+# TODO(待首次推送后验证)：本机无法执行 GitHub Actions，YAML 仅做过解析校验；
+#   首次推送后确认 m10/m11 在 PR 上真实绿灯，并用 workflow_dispatch 手动触发一次
+#   canary-m1 确认它以「canary 通过」结束（而非 GATE BROKEN）。
+
+name: Agent Gates
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - "AGENTS.md"
+      - "DECISIONS.md"
+      - "STATE.md"
+      - "docs/agents/**"
+      - "scripts/**"
+      - ".github/workflows/agent-gates.yml"
+  # 每周一 03:00 UTC 跑金丝雀（cron 用 UTC；北京时间 11:00）
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ── M10：AGENTS.md 膨胀检查（手册规定 <150 行）─────────────────────────────
+  m10-agents-md-budget:
+    name: M10 AGENTS.md < 150 行
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: M10 · AGENTS.md 行数检查
+        run: |
+          set -euo pipefail
+          LIMIT=150
+          LINES=$(wc -l < AGENTS.md | tr -d ' ')
+          echo "AGENTS.md = ${LINES} 行（上限 ${LIMIT}）"
+          if [ "${LINES}" -ge "${LIMIT}" ]; then
+            echo "::error file=AGENTS.md::AGENTS.md 已 ${LINES} 行，达到/超过 ${LIMIT} 行上限。"
+            echo "行数膨胀是记忆层腐化的第一信号：把细节挪进 docs/agents/ 下的规则或指针，只在本文件保留定位/命令/红线/指针。"
+            exit 1
+          fi
+          echo "::notice::AGENTS.md 行数 ${LINES}/${LIMIT} 通过"
+
+  # ── M11：规则/文档引用的仓库内路径是否还真实存在 ────────────────────────────
+  m11-doc-freshness:
+    name: M11 文档新鲜度（引用路径有效性）
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: M11 · 引用扫描
+        run: |
+          set -euo pipefail
+          bash scripts/check-doc-freshness.sh
+
+  # ── M12：门禁金丝雀 —— 每周证明 M1 越界门禁还能拦东西 ──────────────────────
+  # 只在 schedule / 手动触发时运行；PR 上跑金丝雀没有意义（它测的是门禁自己，不是本次改动）。
+  canary-m1:
+    name: M12 金丝雀 · M1 越界门禁自检
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 在隔离 worktree 中注入已知越界坏 diff
+        run: |
+          set -euo pipefail
+          WORKTREE="${RUNNER_TEMP}/canary-m1"
+          git worktree add --detach "${WORKTREE}" HEAD
+          cd "${WORKTREE}"
+          git apply scripts/canary/bad-diff-scope.patch
+          echo "已注入坏 diff（期望被 M1 拦下）："
+          git status --porcelain --untracked-files=all
+
+      - name: 断言 M1 必须拦下（check-scope 退出码必须为 1）
+        run: |
+          set -uo pipefail
+          WORKTREE="${RUNNER_TEMP}/canary-m1"
+          CARD="${RUNNER_TEMP}/canary-task-card.md"
+          OUT="${RUNNER_TEMP}/canary-check-scope.out"
+          EXPECTED="src/components/__canary__/DebugOverlay.tsx"
+
+          # 故意只给一个与坏 diff 无关的极窄写入范围
+          printf -- '- 写入范围：index.html\n' > "${CARD}"
+
+          cd "${WORKTREE}"
+          CODE=0
+          bash scripts/check-scope.sh "${CARD}" > "${OUT}" 2>&1 || CODE=$?
+
+          echo "───── check-scope 原始输出 ─────"
+          cat "${OUT}"
+          echo "───────────────────────────────"
+          echo "退出码 = ${CODE}（期望 1）"
+
+          if [ "${CODE}" -eq 1 ] && grep -q "${EXPECTED}" "${OUT}"; then
+            echo "::notice::canary 通过：M1 拦下了注入的越界改动，越界文件 ${EXPECTED} 出现在清单中"
+            exit 0
+          fi
+
+          if [ "${CODE}" -eq 1 ]; then
+            echo "::error::GATE BROKEN: check-scope 报红了，但报的不是预期文件——越界清单里没有 ${EXPECTED}，说明拦截原因可疑（假红同样是门禁失效）"
+          else
+            echo "::error::GATE BROKEN: 坏 diff 未被拦截（退出码 ${CODE}，期望 1）——M1 越界门禁失效"
+            echo "按手册第七部分 7.2：canary 穿透 = 门禁失效，全体系降级人工模式直到修复。"
+          fi
+          echo "预期越界文件：${EXPECTED}"
+          exit 1
