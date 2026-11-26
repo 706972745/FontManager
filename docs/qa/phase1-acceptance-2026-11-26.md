@@ -6,8 +6,8 @@
 > 仓库：`FontManager`（v2.8.0，`main`，HEAD `6e9516b`）。
 > 唯一权威：`终-大型项目AI-Agent可控开发操作手册-交付版.md`（只读，本次未改一个字节）。
 > 复验时间：2026-11-26 20:12–20:30（本机 Git Bash，node v22.22.2，pnpm 10.33.0 便携，cargo 1.99.1 便携）。
-> 版本：**v3（21:05，第三轮增量回收）**。演进：v1（20:20 初验）→ v2（20:30，工程师修 D-03 后复验）→ **v3（架构师/产品返工 roadmap·inventory 后复验：D-01/D-02/D-04/D-05 关闭）**。每轮都重跑实测，**从不复用上一轮结论**。
-> 第三轮只验增量（主理人指定范围）：D-01/D-02/D-04/D-05 重验 + 冒烟/M10/M11 无回归 + D-06 状态。
+> 版本：**v3 定稿（2026-11-26 20:27）**。演进：v1（20:20 初验）→ v2（20:30，工程师修 D-03 后复验）→ **v3 定稿（架构师/产品修 roadmap·inventory、工程师修 AGENTS 数字与 INDEX 路径后，全量重验 + 主理人提交后状态复核）**。每轮都重跑实测，**从不复用上一轮结论**。
+> 第三轮范围：D-01/D-02/D-04/D-05 重验（含"越权编辑是否破坏结构"专项，见 A9）→ D-06 复验 → 冒烟/M10/M11/边界收口 → 提交 `22aa331` 后状态复核。
 
 ---
 
@@ -18,7 +18,8 @@
 | 维度 | 结果 |
 |---|---|
 | 黄金路径冒烟（QA 独立编写） | 落盘 `scripts/smoke/golden-path.sh`，**实跑 PASS 9 / FAIL 0，EXIT 0**（v1/v2/v3 各跑一次，三次全绿）；反向自检 FAIL 路径可复现（EXIT 1） |
-| 验收 8 项（A1–A8） | **8 项全部通过** |
+| 验收 8 项（A1–A8） | **8 项全部通过**；另 A9（越权编辑审查：roadmap/inventory 结构未破坏）通过 |
+| 入库状态 | v1–v3 前为"9 项全 `??`、未 commit"；**定稿时主理人已提交 `22aa331`（23 文件 +2846 行，零源码）**，QA 已复核提交清单 |
 | 缺陷 | **6 项：P0 0｜P1 1｜P2 5 —— 全部关闭**（D-01/D-02/D-04/D-05 于 v3 关闭；D-03 于 v2 关闭；D-06 于 v3 关闭） |
 | 关闭情况 | v1 报 6 项 → v2 关 1 项 → **v3 关剩余 5 项，未闭合 0 项** |
 | 路由判定 | **NoOne（无待修项）**——零源码 bug、零 QA 测试方法遗留问题 |
@@ -111,27 +112,35 @@ SMOKE_EXIT=1
 
 ## 2. 交付 B：期 1 逐项验收（A1–A8）
 
-### A1 入库状态 — ✅ 通过
+### A1 入库状态 — ✅ 通过（v1–v3 前为"未跟踪"，定稿时已入库）
+
+**v1/v2 现场（未提交）**：
 
 ```
 $ git diff --stat .gitignore          # 0 行（空输出）
 $ git status --porcelain --untracked-files=no   # 0 行（空输出）
 $ git status --short
-?? .github/workflows/agent-gates.yml
-?? AGENTS.md
-?? CHANGELOG-agent.md
-?? CODEOWNERS
-?? DECISIONS.md
-?? STATE.md
-?? docs/agents/
-?? docs/qa/
-?? scripts/
-（wc -l = 9，全部 ??，无 M/A/D）
+?? .github/workflows/agent-gates.yml   ?? AGENTS.md        ?? CHANGELOG-agent.md
+?? CODEOWNERS                          ?? DECISIONS.md     ?? STATE.md
+?? docs/agents/                        ?? docs/qa/          ?? scripts/
+（wc -l = 9，全部 ??，无 M/A/D；untracked 展开 22 → 23，含 QA 冒烟脚本与本报告）
 $ git check-ignore -v AGENTS.md       # 无输出，exit=1 → 未被忽略
-$ git ls-files --others --exclude-standard | wc -l   # 22（含 QA 新增冒烟脚本 1 个；本报告落盘后 23）
 ```
 
-判定：治理文件确为"未跟踪待提交"，**不是被 ignore**；`.gitignore` 零改动；`.git/info/exclude` 只剩 git 原生注释（无治理排除规则）。
+**v3 定稿现场（主理人已提交，QA 实测复核）**：
+
+```
+$ git log --oneline -1
+22aa331 chore(governance): 按操作手册建立项目治理体系（期0–期1）
+$ git show --stat HEAD | tail -1
+23 files changed, 2846 insertions(+)
+$ git show --name-only --pretty=format: HEAD | grep -E "^(src/|src-tauri/|\.github/workflows/(ci|release)\.yml)"
+（无输出 → 未触碰源码与发版流水线）
+$ git status --short          # 空（提交后工作区干净）
+```
+
+判定：**23 个治理文件已入库且内容与验收过的版本一致**（提交清单与 QA 核过的 23 个文件逐项吻合）；**不含** `src/`、`src-tauri/`、`ci.yml`、`release.yml`；`.gitignore` 全程零 diff（治理文件不是"被排除后强行 add"，而是正面入库）；`.git/info/exclude` 只有 git 原生注释。
+说明：本报告在提交 `22aa331` 之后又做了定稿补充（D-06 复验与提交后状态），因此定稿后工作区有 1 个已修改文件（本报告自身），是否补提交由主理人决定。
 
 ### A2 AGENTS.md — ✅ 通过（附 D-03 数字漂移）
 
@@ -247,6 +256,34 @@ $ git diff HEAD -- src/ src-tauri/ ci.yml release.yml | wc -l
 ```
 
 `src-tauri/target/debug` 只被我本地跑 G5 与构建产生缓存（已 gitignore），非源码改动。
+提交 `22aa331` 同样未触碰这四条路径（见 A1 的 `git show --name-only` 过滤，无输出）。
+
+### A9（补充项）越权编辑审查：`roadmap.md` / `inventory.md` 结构与历史段落未被破坏
+
+背景：工程师承认曾越权编辑这两份（本应属架构师/产品）。按手册 D' 第 02 步「先看删除行」的精神，QA 逐项复核**结构**而不只看内容：
+
+```
+$ grep -nE "^#{1,3} " docs/agents/roadmap.md
+1:# …roadmap                      10:## 分期总表                 25:## 期 0           58:## 期 1
+83:## 期 2                          112:## 期 3                      126:## 构建环境（待裁决 #4 → 已实测关闭）
+148:## 任务分解汇总
+→ 8 个章节齐全，无缺章、无重章、无插入的野生章节
+
+$ grep -nE "^#{1,3} " docs/agents/inventory.md
+1 / 10 §1 项目定位 / 41 §2 历史事故 / 64 §3 已确认历史决议 / 81 §4 红线素材
+113 §5 最贵的一条教训 / 128 §6 待人裁决 / 151 附：来源文件清单
+→ 7 章齐全，原有编号与顺序未变
+
+$ awk '/^## 2\./,/^## 3\./' docs/agents/inventory.md | grep -cE "^\| [0-9]+ \|"
+14        → 事故 14 条一条不少，序号连续可读
+
+$ git show HEAD -- docs/agents/inventory.md | grep -c "^-"   （新增文件，无删除行可查）
+→ 首次入库，故以"结构+条数"为准；与 v1 逐节比对：§1–§6 章节标题、§3/§4 作废标注、
+  §5 提名、§6 八问全部在位
+```
+
+判定：**结构完整，历史段落未被删改**；越权编辑的实际后果 = 追加了"状态行/裁定标注"与"数字更正"，属**收敛型修改**（把矛盾改一致），未出现"悄悄删守卫"式的破坏。
+残余表述（P3，不阻塞，见 §6 第 10 条）：roadmap 期 3 仍有 3 处把已落地的 #5 标成"待人裁决"。
 
 ---
 
@@ -341,27 +378,53 @@ $ git diff HEAD -- src/ src-tauri/ ci.yml release.yml | wc -l
 7. **文档数字反复漂移（D-03/D-04 的同源病）**：同一事实在 AGENTS / roadmap / inventory 存 2–3 份副本，必然漂移。建议定一条规则：**数字只在 AGENTS.md 命令表存一份，其它文档只写结论 + 指针**（这本身就是"单源投影"手册 2.5 的思想）。
 8. **M11 的扫描范围只有 2 份文档**（`AGENTS.md` + `docs/agents/rules/*.md`）：`INDEX.md` / `roadmap.md` / `inventory.md` / `metrics.md` 里写的路径**没有任何机械执行者**——D-06 的路径漂移就是这么漏到 v2 才被发现的。建议扩到 `docs/agents/*.md`（这是手册 M11「规则/文档过期」的本意，现在只覆盖了入口两份）。
 9. **`INDEX.md` 里 `docs/agents/` 现 9 份 md，距手册上限 30 有余量**；季度修剪时注意"过期即删不归档"，否则 INDEX 会随文档数增长而腐化。
+10. **残余表述（P3，不阻塞）**：① `roadmap.md` 期 3 仍有 3 处把**已落地**的"#5 CI 落点"标成「待人裁决」（L17 表格内「均已落 agent-gates.yml，落点待人裁决 #5」自相矛盾、L112 章节标题、L155 任务分解）；② `inventory.md` §1 仍是「62 个测试文件 / 约 42 个模块」（当前 65 / 46，属盘点时点快照）。两处都是文案级，建议期 2 清一次即可，不构成验收阻塞。
+11. **CODEOWNERS 单 owner**：17 条承重墙路径**全部指向 `@706972745`**（同一人）。含义要说清：M9 的"承重墙改动需 owner review"在单人项目里等于**自己审自己**，机械上会绿、语义上不构成交叉审查。期 3 CODEOWNERS 正式生效前需二选一：引入第二 owner，或在 `DECISIONS.md` 里显式记一条"单人项目豁免 + 以三问记录替代 review"（免得以后有人把它当成已生效的防线）。
 
 ---
 
-## 7. 收口（v3 最终复跑，2026-11-26 20:25）
+## 7. 收口（v3 定稿复跑，2026-11-26 20:27）
 
-三项收口动作在**所有返工落盘之后**重跑一次，确认无回归：
+在**所有返工落盘之后**（架构师/产品修 roadmap·inventory、工程师修 AGENTS 数字与 INDEX 路径）重跑一次，确认无回归：
 
 ```
-[20:25:56] M10: AGENTS=68  INDEX=55                     # 上限 150 / 60，均通过
+[20:27:52] M10: AGENTS=68  INDEX=55                     # 上限 150 / 60，均通过
 $ bash scripts/check-doc-freshness.sh
 [check-doc-freshness] 巡检文档：2 个（AGENTS.md docs/agents/rules/render-guard.md）
 [check-doc-freshness] 通过：检查 45 条路径引用，无失效引用        M11_EXIT=0
 $ bash scripts/smoke/golden-path.sh
 PASS 9 / FAIL 0                                                      EXIT=0
 
+# INDEX 独立路径校验（基准 docs/agents/，QA 自己写的循环，不用工程师的一次性脚本）
+token 总数 = 33        OK=33  MISS=0
+
+# git（提交前）
 $ git status --short | wc -l                            → 9（全部 ??）
-$ git ls-files --others --exclude-standard | wc -l       → 23（含 QA 冒烟脚本与本报告）
-$ git status --porcelain --untracked-files=no | wc -l    → 0（零已跟踪文件改动）
+$ git diff .gitignore | wc -l                           → 0
+$ git diff HEAD -- src/ src-tauri/ ci.yml release.yml | wc -l → 0
+
+# git（主理人提交 22aa331 之后）
+$ git log --oneline -1
+22aa331 chore(governance): 按操作手册建立项目治理体系（期0–期1）
+$ git show --stat HEAD | tail -1
+23 files changed, 2846 insertions(+)
+$ git show --name-only --pretty=format: HEAD | grep -E "^(src/|src-tauri/|\.github/workflows/(ci|release)\.yml)"
+（无输出 → 零源码/零发版流水线改动）
+$ git status --short                                    → 空（工作区干净）
 ```
 
-**最终判定：通过（Pass）。验收 8 项全过，6 项缺陷全部关闭，路由 NoOne。**
+**最终判定：通过（Pass）。验收 8 项（+A9）全过，6 项缺陷全部关闭（关闭矩阵见 §4 与下表），路由 NoOne。**
+
+| 缺陷 | 严重度 | 关闭轮次 | 关闭依据（一句话） |
+|---|---|---|---|
+| D-01 已否决方案存活 | P1 | v3 | roadmap:142 裁定结论 + 143【已废】留档；inventory §6 #2 已裁定 + §4 加【已裁定】；6 处命中全在作废语境 |
+| D-02 CI 落点不符 | P2 | v3 | 期 0 #12 改为「新增独立 agent-gates.yml 三 job，ci/release 零改动」 |
+| D-03 门禁表数字陈旧 | P2 | v2 | AGENTS 表已 68 行 / 45 条，实测一致 |
+| D-04 构建环境数字矛盾 | P2 | v3 | `1.100.0`/`未测` 命中 0；G2 已测 7.48s、cargo 1.99.1、G4/G5 数字到位 |
+| D-05 §6 未回填 | P2 | v3 | 8/8 条状态回填，抽查 3 条自述事实实测成立（432 commit / 无 shallow / memory 文件在） |
+| D-06 INDEX 路径口径 | P2 | v3 | 55 行 + 显式「路径约定」+ 33/33 token 全解析（QA 独立复核） |
+
+**遗留（人的动作，不在 QA 判定范围，详见 §6）**：真机冒烟未签收 ｜ agent-gates 未在 GitHub 真跑过 ｜ M11 扫描范围仅 2 份文档（期 2 扩） ｜ CODEOWNERS 单 owner（17 条同一人，M9 语义未真正成立） ｜ 两处 P3 残余表述。
 下一步不在 QA 职责内（见 §6）：真机冒烟签收 → 首次推送后手动触发 `canary-m1` 验证 → 主理人安排提交。
 
 ---
