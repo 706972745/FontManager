@@ -1,7 +1,7 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-27（期 3 收口完成 · 待两处 spec 人签与人工验收）
+> 最后更新：2026-11-27（期 3 收口 + 公开仓/私有仓分离 + 2.8.1 已发版 · 待 spec 人签与私仓授权）
 
 ## 目标（本次会话）
 
@@ -9,7 +9,7 @@
 
 ## 现状（一句话）
 
-期 0–期 3 全部交付完毕、工程自检全绿、期 3 已收口；**唯一剩余红灯仍是两处 spec 的人签（期 2 + 期 3），只能由人点亮**；全部改动**未 commit / 未 push**（`main` ahead 4，工作区 14 个改动文件）。
+期 0–期 3 收口完成、工程自检全绿；**仓库已按「公开仓只放源码+说明 / 私有仓放全量」分离**，公开仓已发 **v2.8.1**（CI 与 Release 均 success）；**私有仓 `FontManager-Private` 已建但推送被细粒度 PAT 的仓库授权挡住（403）**；两处 spec 仍待人签。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
@@ -42,7 +42,9 @@
 
 1. **用户人签两处 spec**：`.spec/governance-phase2/spec.md` 与 `.spec/governance-phase3/spec.md` 的**第 11 行**，`人签：____` → `姓名 2026-11-27`；然后各自跑 `bash scripts/check-spec.sh --spec <file>` 应变绿。
 2. **人工验收 + S12 双人批准**（主理人 + `@706972745`），并确认 S7「本次不拆卡」的解释。
-3. **commit / push**（需用户明确同意）→ 首次推送后 `workflow_dispatch` 实测 `agent-gates.yml` 的 **7 个 job**；本机无法执行 Actions。
+3. **推私有仓**（当前唯一阻塞）：细粒度 PAT 只授权了公开仓 → 去 token 的 *Repository access* 加上 `FontManager-Private`（*Contents: Read and write*），然后 `git push private main --tags`。规则见 `docs/agents/rules/github-upload.md`。
+4. **公开仓已上线，别再直推 `main`**：本地 `main` 含治理体系，直推会把治理文件送进公开仓；公开侧一律走 `public` 分支 → `git push origin public:main`。
+5. **发版流程已验证可用**：版本号五处 + `CHANGELOG.md` 段落 + `v*` tag → `release.yml` 自动构建并发布（v2.8.1 实测 success，签名步骤因无 Signpath Secrets 跳过属预期）。
 4. **另案（未做，照旧）**：① M1 真实 PR 接线（需先定「任务卡从哪来」）；② M12 金丝雀扩面（`canary-m2` / `canary-m6`）；③ 存量 **189 处**吞错清理（需含源码范围的任务卡）；④ CRLF 专项用例（S19–S21）；⑤ `docs/agents/gates-map.md` 是否进 M11 `TARGETS`（先定「期次卡引用算证据还是失效」口径）；⑥ spec「受影响文件」字段含历史路径（phase3 spec 第 9 行仍写已删的 `docs/agents/HANDOFF.md`）——**属人签时由人一并更正，Agent 不改 `.spec/**`**。
 5. 期 2 仍待人签与人工验收（`main` ahead 4 的 4 个 commit：`22aa331` / `3b2c3a9` / `92d2af1` / `7707ba6`）。
 
