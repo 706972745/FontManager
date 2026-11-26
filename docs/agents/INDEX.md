@@ -17,6 +17,7 @@
 | 文件 | 是什么 | 谁 / 何时读 | 手册对应 |
 |------|--------|------------|---------|
 | `rules/render-guard.md` | 业务规则 1 条：render 异常不许白屏、守卫不许为动效删 | 任务卡指定域时（改渲染/启动链/动效） | 2.2 规则格式 + 附录 C |
+| `rules/github-upload.md` | GitHub 上传规则：公开仓只放源码+说明（白名单/黑名单）、治理体系只进私有仓、发版前版本号六处校验 | **任何 `git push` 之前必读**；发版前再读 §6 | 2.2 + 第〇部分 #12 |
 | `load-bearing.md` | 承重墙 LB-01~LB-10：文件+不变量+下游功能+grep 证据 | **影响分析阶段必读**；改这些路径前过三问 | 2.3 承重墙格式 |
 | `playbooks/impact-analysis.md` | 影响分析三问模板（slow lane ②） | 命中承重墙时，Agent 起草、人审 | 附录 A |
 | `playbooks/change-budget.md` | 变更预算模板（一次任务允许改多少） | 排期与判定是否拆任务时 | 附录 B |
@@ -60,7 +61,7 @@
 2. 手册 1.1 的 `../../.spec/`（每功能一份 spec）本仓**已建**（期 2 / 期 3）：`../../.spec/TEMPLATE.md` + `../../.spec/README.md` + `../../.spec/governance-phase2/spec.md` + `../../.spec/governance-phase3/spec.md`，机械判定在 `../../scripts/check-spec.sh`。
 3. 手册 2.1 ⑤「模块级 AGENTS.md」本仓**无**：单仓单应用，无子项目就近规则；如未来出现子包需另议。
 4. 手册 1.1 未画 QA 报告目录：本仓把它们放在 `../qa/`，与 docs/agents/ 平级（QA 报告不是 Agent 记忆，是验收证据）。
-5. 数量：本目录现 **16 个 .md**（顶层 7：INDEX / inventory / load-bearing / metrics / roadmap / triage-rules / gates-map；rules×1、playbooks×3、cards×5：phase2 / phase2-impact / phase3 / phase3-impact / TEMPLATE），手册 1.1 上限 30 个，余量充足；过期即删、不归档。（2026-11-27 实测 `find docs/agents -name "*.md" | wc -l` = **16**；本条此前写「14 个 / cards×3」属存量口径漂移，与期 2/期 3 落地 5 张卡的事实不符，本次一并修正。）
+5. 数量：本目录现 **17 个 .md**（顶层 7：INDEX / inventory / load-bearing / metrics / roadmap / triage-rules / gates-map；rules×2：render-guard / github-upload、playbooks×3、cards×5：phase2 / phase2-impact / phase3 / phase3-impact / TEMPLATE），手册 1.1 上限 30 个，余量充足；过期即删、不归档。（2026-11-27 实测 `find docs/agents -name "*.md" | wc -l` = **17**；此前写「16 个 / rules×1」是新增 `github-upload.md` 前的口径，「14 个 / cards×3」更是存量漂移，一并记在此处。）
 6. 入口唯一性：本仓**无** CLAUDE.md / .cursorrules（实测），故手册 2.5 单源投影与 M14 漂移检查当前不适用。
 7. **`../../scripts/` 与 `../../tools/` 是两套不同用途的脚本目录**，别混：`../../scripts/` = 本体系新增的**治理门禁**（`../../scripts/check-scope.sh` / `../../scripts/check-doc-freshness.sh` / `../../scripts/canary/`，对应手册 1.1 的 scripts/）；`../../tools/` = 产品**自有**的构建与检查脚本（`../../tools/check-silent-paths.mjs`（G6）/ `../../tools/route-c.mjs`（G7）/ `../../tools/check-panel-i18n.mjs` / `../../tools/build-workshop-panel.mjs` / `../../tools/nsis-fork-audit.js` / `../../tools/make-icons.py`），属源码区、手册 1.1 未提及。门禁命令表里 G6 与 G7 调的是 tools/，M1 与 M11 调的是 scripts/。
 8. 手册 1.1 的 docs/agents/ 图里没有 `INDEX.md` / `metrics.md`：前者是本仓的导航补充（数量增长后的定位成本），后者对应手册第七部分 7.1 与附录 J 的落地要求。
