@@ -1,14 +1,19 @@
-# Agent 文档体系巡检 + 门禁金丝雀
+# Agent 文档体系巡检 + 门禁金丝雀 + 机械门禁（依赖 / 吞错 / spec）
 #
 # ⚠️ 本 workflow 为新增文件，独立于既有流水线：
 #    - ci.yml      → Windows 类型检查 + 单测 + 编译检查（发版前验证，未改动）
 #    - release.yml → 推 v* tag 构建发布（未改动）
 #    - agent-gates.yml → 本文件：文档巡检（M10/M11）+ 门禁金丝雀（M12 的 M1 部分）
+#                        + 期 3 新增的四个机械门禁（M15 自测 / spec / M6 / M2）
 #
-# 三个 job 的分工：
+# 七个 job 的分工：
 #    m10-agents-md-budget  常规 · PR/push/手动 → AGENTS.md 行数 <150（手册 M10）
 #    m11-doc-freshness     常规 · PR/push/手动 → 规则/文档引用的仓库路径是否还存在（手册 M11）
 #    canary-m1             金丝雀 · 每周 cron + 手动 → 注入已知越界坏 diff，断言 M1 必须拦下（手册 M12）
+#    m15-triage-selftest   常规 · PR/push/手动 → 判级引擎自测（判级引擎自己不许静默回归，手册 3.2）
+#    spec-gate             常规 · PR/push/手动 → 只判本次 diff 触及的 .spec/**/spec.md（人签 + 承重墙对账）
+#    m6-deps               常规 · PR/push/手动 → 依赖清单/锁文件 diff（禁新增/升级，手册 M6）
+#    m2-silent-errors      常规 · PR/push/手动 → 只判新增行的空 catch / 吞错返回（手册 M2/M3）
 #
 # 为什么单开而不是往 ci.yml 追加：ci.yml 是 Windows 专属 + 发版前验证链，
 # 文档巡检与它耦合会把「改一行文档」变成「跑一遍 Windows 编译」；金丝雀更不该
@@ -16,13 +21,15 @@
 #
 # 金丝雀覆盖范围（手册第七部分 7.2 第 4 条）：
 #    ✅ 越界改动（M1）—— 本文件 canary-m1，已接线
-#    ⏳ except:pass / 空 catch（M2 类）—— 待期 2 接入 lint 后上线，补丁已备 scripts/canary/bad-diff-silent-catch.patch
-#    ⏳ 幻觉包名（M6 类）—— 待期 2/3 依赖白名单 job 上线后补样例
+#    ✅ except:pass / 空 catch（M2 类）—— M2 门禁已上线（scripts/check-silent-errors.mjs），canary 扩面另案
+#    ⏳ 幻觉包名（M6 类）—— 门禁已上线（scripts/check-deps.mjs），canary 样例待补（另案）
 #    canary 穿透 = 门禁失效 → 按手册全体系降级人工模式直到修复。
 #
-# TODO(待首次推送后验证)：本机无法执行 GitHub Actions，YAML 仅做过解析校验；
-#   首次推送后确认 m10/m11 在 PR 上真实绿灯，并用 workflow_dispatch 手动触发一次
-#   canary-m1 确认它以「canary 通过」结束（而非 GATE BROKEN）。
+# TODO(待首次推送后验证)：本机无法执行 GitHub Actions，YAML 仅做过结构自检；
+#   首次推送后确认 m10/m11/m15/spec-gate/m6/m2 在 PR 上真实绿灯，并用 workflow_dispatch
+#   手动触发一次 canary-m1 确认它以「canary 通过」结束（而非 GATE BROKEN）。
+#   注意：四个新门禁在 schedule 事件下没有可比基线（见各 job 的「解析比较基线」步骤），
+#   会打印 notice 并跳过 diff 判定——避免每周重判上一个提交造成假红。
 
 name: Agent Gates
 
@@ -37,6 +44,14 @@ on:
       - "docs/agents/**"
       - "scripts/**"
       - ".github/workflows/agent-gates.yml"
+      # 期 3 追加：不补这些路径，main 上的依赖/吞错改动不会触发新 job
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "src/**"
+      - "src-tauri/src/**"
+      - ".spec/**"
   # 每周一 03:00 UTC 跑金丝雀（cron 用 UTC；北京时间 11:00）
   schedule:
     - cron: "0 3 * * 1"
@@ -133,3 +148,186 @@ jobs:
           fi
           echo "预期越界文件：${EXPECTED}"
           exit 1
+
+  # ── M15：判级引擎自测 —— 判级引擎自己不许静默回归 ────────────────────────────
+  # 判级是「这个改动走 fast 还是 slow」的唯一裁决者（手册 3.2：必须是代码，不许裁量）。
+  # 它坏掉的表现是「所有改动都被判 fast」——全绿但门禁失效，人工根本看不出来。
+  m15-triage-selftest:
+    name: M15 判级引擎自测
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: M15 · triage-selftest（S1–S12 正反例）
+        run: |
+          set -uo pipefail
+          bash scripts/triage-selftest.sh
+
+  # ── spec 门禁：只判本次 diff 触及的 spec ────────────────────────────────────
+  # 判定口径（两条都必须成立，缺一即假绿）：
+  #   ① 这次改动**没碰** .spec/**/spec.md → 跳过（不许拿无关 spec 堵每次改代码）；
+  #   ② 碰了 → 必须过 check-spec.sh（字段非空 / 未过期 / 人签非占位 / 承重墙对账）。
+  # 人签仍是 `____` 时判红是**设计意图**，不是脚本 bug。
+  spec-gate:
+    name: spec 门禁（只判本次触及的 spec）
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 解析比较基线
+        id: base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -uo pipefail
+          BASE=""
+          case "${EVENT_NAME}" in
+            pull_request)      BASE="${PR_BASE}" ;;
+            push)              BASE="${PUSH_BEFORE}" ;;
+            workflow_dispatch) BASE="$(git rev-parse HEAD~1 2>/dev/null || true)" ;;
+            *)                 BASE="" ;;
+          esac
+          ZERO="0000000000000000000000000000000000000000"
+          if [ -z "${BASE}" ] || [ "${BASE}" = "${ZERO}" ]; then
+            echo "skip=1" >> "${GITHUB_OUTPUT}"
+            echo "::notice::事件 ${EVENT_NAME} 没有可比基线（空或全 0），跳过本次 diff 门禁"
+            exit 0
+          fi
+          echo "base=${BASE}" >> "${GITHUB_OUTPUT}"
+          echo "比较基线 = ${BASE}"
+
+      - name: 预取基线提交（失败不阻断：fetch-depth 0 已含）
+        if: steps.base.outputs.skip != '1'
+        run: |
+          set -uo pipefail
+          git fetch --no-tags --depth=1 origin "${{ steps.base.outputs.base }}" 2>/dev/null || true
+
+      - name: 逐个检查本次触及的 spec
+        if: steps.base.outputs.skip != '1'
+        run: |
+          set -uo pipefail
+          BASE="${{ steps.base.outputs.base }}"
+          FILES="$(git diff --name-only --no-renames "${BASE}" -- .spec | grep '/spec.md$' || true)"
+          if [ -z "${FILES}" ]; then
+            echo "::notice::本次 diff 未触及 .spec/**/spec.md，spec 门禁跳过"
+            exit 0
+          fi
+          echo "本次触及的 spec："
+          printf '%s\n' "${FILES}"
+          FAILED=0
+          while IFS= read -r f; do
+            [ -n "${f}" ] || continue
+            echo "───── check-spec.sh --spec ${f} --base ${BASE} ─────"
+            if ! bash scripts/check-spec.sh --spec "${f}" --base "${BASE}"; then
+              FAILED=$((FAILED + 1))
+            fi
+          done <<< "${FILES}"
+          if [ "${FAILED}" -ne 0 ]; then
+            echo "::error::${FAILED} 个 spec 未通过 spec 门禁（字段 / 过期时间 / 人签 / 承重墙对账），见上方逐条 ✗"
+            exit 1
+          fi
+          echo "::notice::本次触及的 spec 全部通过"
+
+  # ── M6：依赖白名单 —— 禁止新增/升级依赖 ─────────────────────────────────────
+  # 必须自己算 diff：check-deps.mjs 只比较「基线 vs 工作区」，base 由上面统一定义。
+  m6-deps:
+    name: M6 依赖白名单（禁新增/升级）
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 解析比较基线
+        id: base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -uo pipefail
+          BASE=""
+          case "${EVENT_NAME}" in
+            pull_request)      BASE="${PR_BASE}" ;;
+            push)              BASE="${PUSH_BEFORE}" ;;
+            workflow_dispatch) BASE="$(git rev-parse HEAD~1 2>/dev/null || true)" ;;
+            *)                 BASE="" ;;
+          esac
+          ZERO="0000000000000000000000000000000000000000"
+          if [ -z "${BASE}" ] || [ "${BASE}" = "${ZERO}" ]; then
+            echo "skip=1" >> "${GITHUB_OUTPUT}"
+            echo "::notice::事件 ${EVENT_NAME} 没有可比基线（空或全 0），跳过本次依赖门禁"
+            exit 0
+          fi
+          echo "base=${BASE}" >> "${GITHUB_OUTPUT}"
+          echo "比较基线 = ${BASE}"
+
+      - name: 预取基线提交（失败不阻断：fetch-depth 0 已含）
+        if: steps.base.outputs.skip != '1'
+        run: |
+          set -uo pipefail
+          git fetch --no-tags --depth=1 origin "${{ steps.base.outputs.base }}" 2>/dev/null || true
+
+      - name: M6 · 依赖清单 / 锁文件 diff
+        if: steps.base.outputs.skip != '1'
+        run: |
+          set -uo pipefail
+          node scripts/check-deps.mjs --base "${{ steps.base.outputs.base }}"
+
+  # ── M2/M3：吞错门禁（只判新增行，存量冻结）──────────────────────────────────
+  # 棘轮：存量不动、新增必拦。全量扫描会让门禁一上线就红 → 立刻被加豁免绕过（手册 7.3 红灯疲劳）。
+  # 触发点是「含 catch 关键字的新增行」，不是「块体是新增的」（把 catch (e) 改名成 catch (err)
+  # 也会判红）。存量口径与量级以 docs/agents/gates-map.md §5 为准，此处不维护数字副本。
+  m2-silent-errors:
+    name: M2 吞错门禁（只判新增行）
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 解析比较基线
+        id: base
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -uo pipefail
+          BASE=""
+          case "${EVENT_NAME}" in
+            pull_request)      BASE="${PR_BASE}" ;;
+            push)              BASE="${PUSH_BEFORE}" ;;
+            workflow_dispatch) BASE="$(git rev-parse HEAD~1 2>/dev/null || true)" ;;
+            *)                 BASE="" ;;
+          esac
+          ZERO="0000000000000000000000000000000000000000"
+          if [ -z "${BASE}" ] || [ "${BASE}" = "${ZERO}" ]; then
+            echo "skip=1" >> "${GITHUB_OUTPUT}"
+            echo "::notice::事件 ${EVENT_NAME} 没有可比基线（空或全 0），跳过本次吞错门禁"
+            exit 0
+          fi
+          echo "base=${BASE}" >> "${GITHUB_OUTPUT}"
+          echo "比较基线 = ${BASE}"
+
+      - name: 预取基线提交（失败不阻断：fetch-depth 0 已含）
+        if: steps.base.outputs.skip != '1'
+        run: |
+          set -uo pipefail
+          git fetch --no-tags --depth=1 origin "${{ steps.base.outputs.base }}" 2>/dev/null || true
+
+      - name: M2 · 空 catch / 吞错返回扫描（只判新增行）
+        if: steps.base.outputs.skip != '1'
+        run: |
+          set -uo pipefail
+          node scripts/check-silent-errors.mjs --base "${{ steps.base.outputs.base }}"

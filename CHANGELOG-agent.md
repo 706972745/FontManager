@@ -2,6 +2,74 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-27 · 期 3 收口：删交接稿 + 治理文档口径对齐（零业务代码改动）
+
+**做了什么**
+
+- **删除 `docs/agents/HANDOFF-phase3.md`**（按用户明确指示）：该稿是**未跟踪文件**，删除**不出现在 `git diff`**、无 git 历史可回查。删除前已把它的有效信息吸收进本文件与 `STATE.md`：① 唯一剩余动作（两处 spec 人签 → 人工验收 + S12 双人批准 → commit/push → 首推后 `workflow_dispatch` 实测 7 个 job）；② 门禁实测数字（G1/G2/G3/G6/G7 + M6/M2-M3/M10/M11/M15/spec）；③ 另案清单（M1 真实 PR 接线 / M12 金丝雀扩面 / 存量 189 处清理 / CRLF 专项 / gates-map 是否进 M11 TARGETS）；④ 四条红线（手册只读、源码不碰、作废方案不再提、spec 不代签）。旧稿里「旧 `HANDOFF.md` 已删除、本稿取代它」这句话随本次删除一并失效，`STATE.md` 第 8 行对已删 `HANDOFF.md` 的悬空引用同时改掉。
+- **`docs/agents/INDEX.md`**：① 删掉 `HANDOFF-phase3.md` 那一行表格行（文件已不存在，留着就是把读者指向一个已删文件）；② 附注 5「数量」由「**14 个 .md**（cards×3）」修正为「**16 个 .md**（cards×5：phase2 / phase2-impact / phase3 / phase3-impact / TEMPLATE）」——这是**存量口径漂移修正**，不是本次删除造成的：期 2/期 3 实际落了 5 张卡，`cards×3` 在期 3 落卡时就已过期，`14` 亦早于事实；本次删交接稿只是让目录总数从 17 回到 16，实测 `find docs/agents -name "*.md" | wc -l` = **16**（顶层 7 + rules×1 + playbooks×3 + cards×5）。
+- **`docs/agents/gates-map.md`** M1 行：实测数字改为「**通过 14 个改动文件**全部在写入范围内」，括号内历史说明补完整三段口径：D-04 曾复测 14 → 2026-11-26 因新增交接稿回升至 15 → **2026-11-27 删交接稿后回到 14**（三次均为 `check-scope.sh` 真实输出，不是推算）。
+- **`STATE.md`**：按它自己的「草稿纸：任务结束即覆盖清空」规则**整份覆盖**为收口后的当前状态（期 0–期 3 全部交付完毕、交接稿已删且信息已并入、唯一剩余动作 = 人签 + 人工验收/S12 双人批准 + commit/push + 首推后实测 7 job、另案照旧）；保留「约束（写入范围 / 非目标）」「上下文健康度」两节结构，写入范围改为本次实际改的 **6 个文件**（`AGENTS.md` / `docs/agents/INDEX.md` / `docs/agents/gates-map.md` / `CHANGELOG-agent.md` / `STATE.md` / `docs/agents/cards/2026-11-26-phase3.md`）+ 删除 1 个。
+- **任务卡 `docs/agents/cards/2026-11-26-phase3.md`**：§5 补一条删除留痕 bullet，§3 补一行「2026-11-27 收口：删交接稿后重判仍为 slow」，并从第 5 行「允许新增」移除已删的 `docs/agents/HANDOFF-phase3.md`（该字段只描述现存交付物；删除痕迹留在 §5）。
+- **`AGENTS.md` 两处「最后实测」格子过期（M10 72→74 行、M11 54→60 条），按实测更正**：只改门禁表 M10 / M11 两行的末格，改成 `74 行` 与 `60 条路径引用、0 失效，EXIT 0`，均为**行内替换、不增删行**（改后 `wc -l AGENTS.md` 仍 **74**）；其余格子未动（G2 的 `✓ built in …` 秒数每次构建都不同，属噪声，不改）。这两格是期 3 收工时漏改的：期 3 把 `AGENTS.md` 从 72 行加到 74 行、M11 引用数从 54 涨到 60，但末格只更新了命令与预期列，漏了实测列 —— 典型「文档记录不随事实走」的漂移，靠人工发现而非门禁发现，记在这里作为 M11 覆盖范围的又一处证据（M11 只校验路径是否存在，不校验数字是否等于实测）。
+
+**涉及文件**
+
+```
+删除  docs/agents/HANDOFF-phase3.md                （收口删除；未跟踪文件，无 git 历史）
+修改  docs/agents/INDEX.md                         （-1 行表格行；附注 5 数量 14→16、cards×3→cards×5）
+修改  docs/agents/gates-map.md                     （M1 行实测文件数 15→14 + 括号内历史说明三段化）
+修改  CHANGELOG-agent.md                           （本条目 + 期 3 节文件清单补删一行）
+修改  STATE.md                                     （整份覆盖；修掉对已删 HANDOFF.md 的悬空引用）
+修改  docs/agents/cards/2026-11-26-phase3.md       （§3 补 1 行判级留痕；§5 补 1 条删除留痕 bullet；第 5 行允许新增移除已删项）
+修改  AGENTS.md                                    （仅 M10 / M11 两行末格：72→74 行、54→60 条；行数仍 74）
+未改  src/、src-tauri/、tests/、tools/（一个字节没动）
+未改  .github/workflows/*（ci.yml / release.yml / agent-gates.yml）
+未改  .spec/**（两处 spec 的 `人签：____` 仍留白 —— Agent 不代签，红线）
+未改  scripts/**、docs/agents/triage-rules.md、load-bearing.md、CODEOWNERS
+```
+
+**门禁实测（2026-11-27 本机）**：M1 `check-scope.sh docs/agents/cards/2026-11-26-phase3.md --base HEAD` → **通过 14 个改动文件全部在写入范围内** EXIT 0（删除前另有一条 stderr：允许新增清单里的 `HANDOFF-phase3.md` 不存在；按主理人决策从卡片「允许新增」中移除该项后该提示消失）· M10 `wc -l AGENTS.md` = **74**（<150）· M11 → **60 条路径引用 / 0 失效** EXIT 0 · M15 本卡 **`slow（S7 14 文件/2767 行；S12 gates-map + AGENTS.md）`** EXIT 1（行数是判级当次快照 —— 本条自身落盘后会给 diff 加行，通道 slow 不变；S7 不拆卡解释不变，仍交 ⑦ 人工验收确认）· spec 两处仍为唯一红灯 = 人签 · G1 `OK`（zh-TW 1334/1334 100%）· G2 `✓ built in 8.04s` · G3 `tests 517 / pass 516 / fail 0 / skipped 1` · G6 `FAIL 0 · WARN 2 · PASS` · G7 `on` · M6 `PASS` · M2/M3 `PASS`。
+
+**留给人类（与上一条相同，未变）**：① 两处 spec 第 11 行 `人签：____` 待用户签（Agent 不代签 = 不伪造批准）；② ⑦ 人工验收 + S12 双人批准（主理人 + `@706972745`），并确认 S7「本次不拆卡」的解释；③ 全部改动**未 commit / 未 push**（`main` 仍 ahead 4，本轮 14 个文件）；④ 首次推送后必须 `workflow_dispatch` 实测 `agent-gates.yml` 的 7 个 job（本机无 YAML 解析器，只做结构自检）。
+
+## 2026-11-26 · 期 3：机械防线 M6 + M2/M3 + CI 接线（红线首次有执行者；发现并修掉一个 P0 假绿）
+
+**做了什么**
+
+- **M6 依赖白名单上线**：新增 `scripts/check-deps.mjs`（零依赖 Node ESM，只用 `node:child_process` / `node:fs` / `node:path`）。判定：新增依赖 / 版本变化 / 只有锁文件变化（清单无实质变化）/ **依赖清单被删除** → `FAIL`；移除单个依赖只 `WARN`；白名单 `scripts/deps-allowlist.txt`（`manifest|name|version` 全等才放行，回显日期+理由，无行内标记豁免）；`--base` 无效 / 白名单格式非法 / 不在 git 仓库 → `exit 2`。selftest **14 例**（C2 新增 `axios`、C7 仅锁文件变化、C13 删清单、C14 删清单+改锁文件均钉住）。
+- **M2/M3 吞错门禁上线（只判新增行）**：新增 `scripts/check-silent-errors.mjs`。判：新增空 catch、catch 只 `return null/undefined/;`、`.catch(() => {})` / `.catch(() => null)`、Rust `Err(_) => {}` / `if let Err(_) = … {}`；`let _ =` 只 `WARN`。存量 **189 处冻结**（空 catch 66 / 只 return 10 / `.catch` 静默 111 / Rust 空 arm 2；同口径全量探针见 `docs/agents/gates-map.md` §5），不判历史债，只拦新增。selftest **18 例**。
+- **P0 假绿（本期最重要的一条）**：初版数据源只有 `git diff`，**看不到未跟踪的新文件**；用仓库自带 `scripts/canary/bad-diff-silent-catch.patch` 在干净 worktree 注入后，门禁实测 **PASS / exit 0**。修法：`git ls-files --others --exclude-standard -- src src-tauri/src` 把未跟踪源码按「全文新增行」喂进同一套规则；修后同一金丝雀 **FAIL 1** 并点名 `src/lib/__canary__/silentPref.ts:8`；补 S16/S17/S18 三例（新增文件空 catch / 新增文件真实处理 / 新增 Rust 文件空 arm）防回归。
+- **CI 接线**：`.github/workflows/agent-gates.yml` 由 **3 job → 7 job**：新增 `m15-triage-selftest` / `spec-gate` / `m6-deps` / `m2-silent-errors`；既有 3 个 job **本体字节未动**（7 条删除行全是头部注释）；`on.push.paths` 补 `package.json` / `pnpm-lock.yaml` / `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock` / `src/**` / `.spec/**`。`spec-gate` 只判本次 diff 触及的 spec（未签被触及时判红 = 设计意图）；`schedule` 事件无基线 → notice 跳过，避免每周重判上个提交造成假红。
+- **文档同步**：`AGENTS.md` 命令表 +2 行（M6 / M2-M3，74 行，<150）、红线执行者落地、CI 覆盖范围更正；`docs/agents/INDEX.md` +4 条脚本 + phase3 spec；`docs/agents/gates-map.md` 期 3 复测（M6 🔴→🟢、M2 🔴→🟡、M3 补执行者、M12 更新口径、计数 **🟢4 / 🟡6 / 🔴5、实质缺口 4**）；任务卡 + 影响分析 + 本文件；`STATE.md` 全量覆盖；`docs/agents/HANDOFF.md` 按用户指示删除（未跟踪、未登记 INDEX，有效信息已并入本文件与 STATE）。
+
+**涉及文件**
+
+```
+新增  scripts/check-deps.mjs                       （M6 依赖白名单门禁）
+新增  scripts/check-deps-selftest.sh               （14 例）
+新增  scripts/deps-allowlist.txt                   （白名单格式 + 当前零豁免）
+新增  scripts/check-silent-errors.mjs              （M2/M3 吞错门禁，只判新增行）
+新增  scripts/check-silent-errors-selftest.sh      （18 例）
+新增  .spec/governance-phase3/spec.md              （期 3 spec，人签待签）
+新增  docs/agents/cards/2026-11-26-phase3.md       （任务卡，slow｜S7+S12）
+新增  docs/agents/cards/2026-11-26-phase3-impact.md（影响分析，三问 + 6 条已知风险）
+新增  docs/agents/HANDOFF-phase3.md             （期 3 后一页纸交接稿；旧 HANDOFF.md 已删，本稿取代）
+修改  .github/workflows/agent-gates.yml            （当次快照 +203 / −7；收口后实测 +205 / −7，3→7 job）
+修改  AGENTS.md（72 → 74 行）、docs/agents/INDEX.md、docs/agents/gates-map.md、STATE.md、CHANGELOG-agent.md
+删除  docs/agents/HANDOFF.md                       （交接完成；未跟踪文件，无 git 历史）
+删除  docs/agents/HANDOFF-phase3.md             （收口删除；未跟踪文件，无 git 历史）
+未改  src/、src-tauri/、tests/、tools/（一个字节没动）
+未改  ci.yml、release.yml、package.json、pnpm-lock.yaml、Cargo.toml、Cargo.lock
+未改  docs/agents/triage-rules.md（S1–S12 一字不动）、load-bearing.md、CODEOWNERS
+```
+
+**门禁实测（2026-11-26 本机）**：`node --check` ×2 + `bash -n` ×2 OK · `check-deps-selftest.sh` **PASS 14 / FAIL 0** EXIT 0 · `check-silent-errors-selftest.sh` **PASS 18 / FAIL 0** EXIT 0 · 两门禁主仓空跑均 `PASS` EXIT 0 · 真实金丝雀 `bad-diff-silent-catch.patch` → `FAIL 1` 并点名文件 · `triage-selftest.sh` **PASS 35 / FAIL 0** EXIT 0 · M1 `check-scope.sh` EXIT 0（**15** 文件全在范围内）· M10 `wc -l AGENTS.md` = **74** · M11 **60 条引用 / 0 失效** EXIT 0 · M15 本卡 `slow（S7 15 文件/2838 行；S12 gates-map + AGENTS.md）` EXIT 1 · spec 两处均唯一红灯 = 人签 · G1 `OK` · G2 `✓ built in 10.64s` · G3 `tests 517 / pass 516 / fail 0 / skipped 1` · G6 `FAIL 0 · WARN 2 · PASS` · G7 `on`。
+
+**独立验收**：QA（严过关）**`Pass with issues`｜`IS_PASS: YES`**（A 组 9/9、B 组 14/14、C 组金丝雀 PASS）。8 条缺陷全关：D-01 M11 笔误（60 条/0 失效）、D-02 仓库根垃圾文件 `{}`（非工程师缺陷，已清）、D-03 HANDOFF 时点差（已删）、D-04 gates-map 文件数 13→14、D-05 `on.push.paths` 补 `src-tauri/src/**`、D-06 验收期树变动（md5 快照锁定 + 冻结）、D-07 判据 B 自指（改语境断言）、D-08 文档写死用例数（AGENTS/STATE/gates-map 声明格改「用例数以脚本输出为准」，§5 原始输出与本源历史保留）。**脚本自 23:28 起零改动**，A/B/C 证据持续有效。CRLF 专项用例按裁决归**另案**（机制已由 QA 手工测穿，记入影响分析 §3-7）。
+
+**留给人类**：① `.spec/governance-phase2/spec.md` 与 `.spec/governance-phase3/spec.md` 的 `人签：____` 待用户签（Agent 不代签）；② ⑦ 人工验收 + S12 双人批准（主理人 + `@706972745`），并确认 S7「本次不拆卡」的解释；③ 全部改动**未 commit / 未 push**（`main` 仍 ahead 4）；④ 首次推送后必须 `workflow_dispatch` 实测 7 个 job——本机无 YAML 解析器，只做了结构自检；⑤ 仍缺：M1 真实 PR 接线（需先定「任务卡从哪来」）、M12 金丝雀扩面（`canary-m2` / `canary-m6`）、存量 189 处吞错清理（需另开含源码范围的任务卡）。
+
 ## 2026-11-26 · **近失事故**：验收测试台把破坏性 git 命令打进了源仓（已完整恢复，已加安全闸）
 
 > 记这一条的原因：它不是"没出事"，而是**差一点就出事**——7 个源文件被删、2 个误提交产生，靠人及时发现才没进历史。手册 7.3 的口径：**没有记录下来的近失事件等于没发生**，下一次还会照样踩。

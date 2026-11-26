@@ -45,6 +45,10 @@
 | `../../scripts/triage.sh` | M15 判级引擎：按 `triage-rules.md` S1–S12 输出一行判级结论（0=fast / 1=slow / 2=用法错） | 写任务卡**之前**跑，判级行原样贴进「通道」字段 | 3.2（M15） |
 | `../../scripts/triage-selftest.sh` | M15 自测：临时 git 仓构造 S1–S12 正反例，断言退出码与证据行 | 改 `../../scripts/triage.sh` 或 `triage-rules.md` 之后立即跑；收工前必跑 | 3.2 末段（判级必须可测试） |
 | `../../scripts/check-spec.sh` | spec 门禁：9 字段齐全 / 未过期 / 人签有效 / 承重墙对账（5 条全过才 0） | slow lane ① 收工前；改任何 spec 后 | 第四部分 ① + 附录 E |
+| `../../scripts/check-deps.mjs` | M6 依赖白名单：新增/升级依赖、锁文件漂移；白名单 `../../scripts/deps-allowlist.txt` | 改 `package.json` / `Cargo.toml` / 锁文件前后必跑；CI job `m6-deps` | M6 + 1.2 |
+| `../../scripts/check-deps-selftest.sh` | M6 自测：临时 git 仓正反例 | 改 `../../scripts/check-deps.mjs` 或白名单格式后 | M6 |
+| `../../scripts/check-silent-errors.mjs` | M2/M3 吞错门禁：**只判新增行**的空 catch / catch 只 return null / Rust 空 arm | 改源码前后必跑；CI job `m2-silent-errors` | M2/M3 |
+| `../../scripts/check-silent-errors-selftest.sh` | M2/M3 自测：临时 git 仓正反例 | 改 `../../scripts/check-silent-errors.mjs` 后 | M2/M3 |
 | `../../scripts/check-doc-freshness.sh` | M11 文档新鲜度：文档引用的仓库路径是否还存在 | 改任何规则/文档后跑；收工前必跑 | M11 |
 | `../../scripts/canary/` | M12 金丝雀：注入已知坏 diff 验证门禁还能拦 | 每周一次；门禁改动后立即 | M12 + 7.2 |
 | `../../scripts/smoke/golden-path.sh` | 黄金路径冒烟：构建产出 → 启动兜底 → 核心单测 → i18n → 三道路径安全闸；任一项 FAIL 即红 | 发版前必跑；改动涉及启动链 / 状态机 / 套字链时 | 5.2（冒烟入承重墙，人签） |
@@ -53,10 +57,10 @@
 ## 附注：与手册 1.1 目录结构的差异（均为现状说明，不是偏离）
 
 1. 本目录上一级 docs/ 下同时存在**公库产品文档** `../PLUGINS.md`、`../TRANSLATING.md`、`../多软件共用插件库.md` —— 手册 1.1 只画 Agent 记忆骨架，不排斥产品文档，属正常共存。
-2. 手册 1.1 的 `../../.spec/`（每功能一份 spec）本仓**已建**（期 2）：`../../.spec/TEMPLATE.md` + `../../.spec/README.md` + `../../.spec/governance-phase2/spec.md`，机械判定在 `../../scripts/check-spec.sh`。
+2. 手册 1.1 的 `../../.spec/`（每功能一份 spec）本仓**已建**（期 2 / 期 3）：`../../.spec/TEMPLATE.md` + `../../.spec/README.md` + `../../.spec/governance-phase2/spec.md` + `../../.spec/governance-phase3/spec.md`，机械判定在 `../../scripts/check-spec.sh`。
 3. 手册 2.1 ⑤「模块级 AGENTS.md」本仓**无**：单仓单应用，无子项目就近规则；如未来出现子包需另议。
 4. 手册 1.1 未画 QA 报告目录：本仓把它们放在 `../qa/`，与 docs/agents/ 平级（QA 报告不是 Agent 记忆，是验收证据）。
-5. 数量：本目录现 **14 个 .md**（顶层 7：INDEX / inventory / load-bearing / metrics / roadmap / triage-rules / gates-map；rules×1、playbooks×3、cards×3），手册 1.1 上限 30 个，余量充足；过期即删、不归档。
+5. 数量：本目录现 **16 个 .md**（顶层 7：INDEX / inventory / load-bearing / metrics / roadmap / triage-rules / gates-map；rules×1、playbooks×3、cards×5：phase2 / phase2-impact / phase3 / phase3-impact / TEMPLATE），手册 1.1 上限 30 个，余量充足；过期即删、不归档。（2026-11-27 实测 `find docs/agents -name "*.md" | wc -l` = **16**；本条此前写「14 个 / cards×3」属存量口径漂移，与期 2/期 3 落地 5 张卡的事实不符，本次一并修正。）
 6. 入口唯一性：本仓**无** CLAUDE.md / .cursorrules（实测），故手册 2.5 单源投影与 M14 漂移检查当前不适用。
 7. **`../../scripts/` 与 `../../tools/` 是两套不同用途的脚本目录**，别混：`../../scripts/` = 本体系新增的**治理门禁**（`../../scripts/check-scope.sh` / `../../scripts/check-doc-freshness.sh` / `../../scripts/canary/`，对应手册 1.1 的 scripts/）；`../../tools/` = 产品**自有**的构建与检查脚本（`../../tools/check-silent-paths.mjs`（G6）/ `../../tools/route-c.mjs`（G7）/ `../../tools/check-panel-i18n.mjs` / `../../tools/build-workshop-panel.mjs` / `../../tools/nsis-fork-audit.js` / `../../tools/make-icons.py`），属源码区、手册 1.1 未提及。门禁命令表里 G6 与 G7 调的是 tools/，M1 与 M11 调的是 scripts/。
 8. 手册 1.1 的 docs/agents/ 图里没有 `INDEX.md` / `metrics.md`：前者是本仓的导航补充（数量增长后的定位成本），后者对应手册第七部分 7.1 与附录 J 的落地要求。

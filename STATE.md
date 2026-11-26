@@ -1,52 +1,57 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-26（期 2 第三会话 · 按 QA 验收报告 D-01~D-11 返工）
+> 最后更新：2026-11-27（期 3 收口完成 · 待两处 spec 人签与人工验收）
 
-## 目标（本会话）
+## 目标（本次会话）
 
-把期 2 交付物（M15 判级引擎 `scripts/triage.sh`、spec 门禁 `scripts/check-spec.sh`、任务卡载体 `docs/agents/cards/`）按 QA 独立验收报告逐条返工，**优先修掉 P0 门禁假绿**，其余照单改；**规则表一个字不动**（owner 是架构师）。
+按用户指示完成期 3 三项（① M6 依赖白名单；② M2/M3 吞错门禁（只判新增行）；③ 把 `triage-selftest.sh` 与 `check-spec.sh` 接进 `agent-gates.yml`），并做**期 3 收口**：按用户指示删除交接稿 `docs/agents/HANDOFF-phase3.md`（其有效信息已并入本文件与 `CHANGELOG-agent.md`）、同步 `docs/agents/INDEX.md` / `docs/agents/gates-map.md` / `CHANGELOG-agent.md` / 任务卡，覆盖本文件。
 
 ## 现状（一句话）
 
-返工完成、可复验；**唯一未点亮的仍是人批准点**：① `.spec/governance-phase2/spec.md` 人签为空；② ⑦ 人工验收 + S12 双人批准未开始（⑥ 独立审查已由 QA 交付）。
+期 0–期 3 全部交付完毕、工程自检全绿、期 3 已收口；**唯一剩余红灯仍是两处 spec 的人签（期 2 + 期 3），只能由人点亮**；全部改动**未 commit / 未 push**（`main` ahead 4，工作区 14 个改动文件）。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| M15 判级引擎 `scripts/triage.sh` | ✅ 上线 + **D-01/D-03/D-04 返工 + S-1.3 重命名口径**（删除 D 状态纳入判级；S4 依赖区段按花括号配对；S4 证据取新出现包名；四处 `git diff` 加 `--no-renames`） | `scripts/triage-selftest.sh` → 截至 2026-11-26 实测 `PASS 35 / FAIL 0`，EXIT 0 |
-| 删除文件判级（D-01，P0） | ✅ 已修（`ACMR` → `ACMRD` + 删除文件内容取 `git show <base>:<path>` 基线原文） | `git rm src/state/fontStore.ts` → `slow（S1 承重墙…）` EXIT 1（返工前 `fast 0 文件/0 行` EXIT 0） |
-| 重命名判级（S-1.3） | ✅ 已修（`--no-renames` 让 `git mv` 的旧路径进入路径类规则） | selftest `S1-r+`：`slow（命中 S1 承重墙 src/state/fontStore.ts…）`；`S1-r-`：`fast`（2 文件/2 行） |
-| spec 门禁 `scripts/check-spec.sh` | ✅ 上线（5 条判定：字段/过期/人签/承重墙对账） | 四态实测 1/1/0/1 |
-| 任务卡载体 `docs/agents/cards/` | ✅ 模板 + 2 个实例（卡 + 影响分析） | M1 `check-scope.sh` → 18 文件在范围内 + **1 处预期红 `docs/qa/`**（验收报告不进实施预算，主理人裁定单独提交） |
-| 期 2 自有 spec | ⏳ **等人签** | `check-spec.sh` 唯一红灯 = 「人签仍为占位符「____」」 |
-| 文档同步（AGENTS/INDEX/STATE/CHANGELOG/metrics/inventory:86） | ✅ 数字全回填实测值 | `wc -l AGENTS.md` = 72；M11 54 条 0 失效；INDEX 60 个路径 token 0 缺失 |
-| ⑥ 独立审查 | ✅ QA 已交付 `docs/qa/phase2-acceptance-2026-11-26.md` | 强制 14 例全过；另 11 项缺陷（1×P0 / 2×P1 / 8×P2），本轮全部返工 |
-| ⑦ 人工验收 + S12 双人批准 | ⏳ 待用户 + 仓库 owner | 主理人 + `@706972745` |
+| 期 3 三项（M6 / M2-M3 / CI 接线） | ✅ 已交付 + QA 独立验收（`Pass with issues` / `IS_PASS: YES`，8 条缺陷全关） | 本期收口未改任何 `scripts/**` 与 workflow，验收证据持续有效 |
+| M6 `scripts/check-deps.mjs` | ✅ 上线 | selftest 全绿（用例数以脚本输出为准）；主仓空跑 `PASS`；新增/升级/锁文件漂移/清单被删除 → `FAIL 1` |
+| M2/M3 `scripts/check-silent-errors.mjs` | ✅ 上线（只判新增行） | 真实金丝雀 `bad-diff-silent-catch.patch` → `FAIL 1` 并点名 `src/lib/__canary__/silentPref.ts:8`；存量 **189 处**冻结 |
+| P0 假绿（已修） | ✅ | 补 `git ls-files --others` 全文新增行后金丝雀转 `FAIL 1`；S16/S17/S18 钉住 |
+| CI `agent-gates.yml` | ✅ 3 → 7 job | `m15-triage-selftest` / `spec-gate` / `m6-deps` / `m2-silent-errors`；既有 3 个 job 字节未动；结构自检 7 job / 0 tab |
+| **期 3 收口（本次）** | ✅ | 删除 `docs/agents/HANDOFF-phase3.md`（未跟踪文件，无 git 历史）；`docs/agents/` 下 .md 实测 **16 个**（顶层 7 + rules×1 + playbooks×3 + cards×5）；INDEX 附注 5 口径 14→16、cards×3→cards×5；gates-map M1 行 15→**14**；`AGENTS.md` 门禁表 M10 / M11 两处「最后实测」末格 72→**74 行**、54→**60 条**（期 3 收工漏改的沉淀漂移，本次按实测更正，行数仍 74）；任务卡第 5 行「允许新增」移除已删的 `docs/agents/HANDOFF-phase3.md`（该字段只描述现存交付物，删除痕迹留在 §5） |
+| 判级（M15） | ✅ | 本卡 `slow（S7 14 文件/2767 行；S12 gates-map + AGENTS.md）` EXIT 1（行数为判级当次快照，文档自身增删行会微动，通道不变）；S7 **不拆卡**（理由在卡内 §3，交 ⑦ 确认） |
+| 门禁实测（2026-11-27 本机） | ✅ 全绿 | G1 `OK`（zh-TW 1334/1334 100%）· G2 `✓ built in 8.04s` · G3 `tests 517 / pass 516 / fail 0 / skipped 1`（2007ms）· G4 `Finished dev profile … in 15.82s` EXIT 0（增量构建，13 warnings lib / 12 warnings lib test）· G5 `336 passed / 0 failed / 16 ignored` 1.39s · G6 `FAIL 0 · WARN 2 · PASS` · G7 `on` · M6 `PASS` · M2/M3 `PASS` · M10 **74 行** · M11 **60 条 / 0 失效** · M15 selftest `PASS 35 / FAIL 0`（共 35 例）EXIT 0 · spec 两处 8/9 字段、承重墙触及 0、唯一 ✗「人签仍为占位符」 |
+| 两处 spec 人签 | ⏳ **唯一红灯** | `check-spec.sh` 对 phase2/phase3 均 8/9 字段、承重墙 0 触及、唯一失败「人签仍为占位符」 |
+| 人工验收 + S12 双人批准 | ⏳ | 主理人 + `@706972745`；同时确认 S7 不拆卡解释 |
+| commit / push | ⏳ | `main` ahead 4 未 push；本轮 14 个改动文件未 commit |
 
-## 已做决策（本会话，按时间序）
+## 已做决策（按时间序，含期 3 与收口）
 
-1. **任务卡通道 fast → slow**：规则表落盘后由 `scripts/triage.sh` 机器复判，命中 **S12 治理文件**（写入范围含 `AGENTS.md` 等 3 处）+ **S7 规模**。第一轮「未命中 S1–S11」的起草依据保留在卡内作为改判留痕。**不拆卡（主理人裁定）**：`triage.sh` 判真实工作区 diff，拆卡不改变通道。
-2. **判级规则唯一权威 = `docs/agents/triage-rules.md`（版本号以该文件首行为准，本文件与 AGENTS/INDEX 都不维护副本——每升一版改一处数字就是漂移源）**。`triage.sh` 不定义规则、不新增编号，版本号从规则文件读取；改规则须走 §4 三步，owner 是架构师。
-3. **spec 人签留 `____`，不代签**。红灯是设计意图：绿灯必须由人点亮，代签 = 伪造批准。
-4. **规则口径缺陷：上报 → 架构师升版 → 按新规则改实现（一次完整闭环）**。S-1.1 收窄 S6/S9 扫描范围后文档假阳消失；**遗留二阶问题**：`scripts/triage-selftest.sh` 夹具必须写出字面量 → 重判行仍带 `S6/S9 …triage-selftest.sh:278/342`，**不规避**（拼字符串躲正则 = 改代码骗门禁），建议 **S-1.4** 处理（该建议原写 S-1.3，但 S-1.3 已用于重命名口径，顺延）。
-5. **D-01 定性为实现偏离规则，不是规则缺陷**：S1 原文 `git diff --name-only <base>` ∩ 路径表、S7 原文「文件数 = 唯一路径数 + 未跟踪」都没排除删除，故改脚本不改规则表；修完必须**补删除用例**——29 例全绿却一例不覆盖删除，正是 P0 假绿通过所有自检的原因。
-6. **返工扩范围要留痕**：`docs/agents/inventory.md`（只改第 86 行「整条作废」，QA D-11 指派）与 `docs/qa/phase2-acceptance-2026-11-26.md`（QA 的报告，工程师一字不改）列入本卡写入范围，只为让 M1 不误判越界，理由写在卡内说明第 5 条。
+1. **人签不代签**：`spec.md` 附录第 1 条与 `AGENTS.md` 红线同口径；Agent 签 = 伪造批准。只给命令，由人点亮。
+2. **`STATE.md` 覆盖、不删除**：`AGENTS.md`（两处）、`DECISIONS.md` Done 标准、`INDEX.md`、`roadmap.md`、`metrics.md`、`triage-rules.md` 均引用它，删除会让 M11 一片失效；按它自己的「任务结束覆盖清空」执行。
+3. **吞错门禁只判新增行**（棘轮），不做全量 lint：存量 **189 处**（空 catch 66 / 只 return 10 / `.catch` 静默 111 / Rust 空 arm 2），源码不在治理范围；全量 = 一上线就假红 → 被加豁免绕过（手册 7.3）。
+4. **白名单独立文件** `scripts/deps-allowlist.txt`：`manifest|name|version|日期|理由` 全等才放行；**禁止行内标记豁免**（后门）。
+5. **CI 只追加 job**，既有 3 个 job 本体不动；`spec-gate` 只判本次 diff 触及的 spec；`schedule` 无基线则 notice 跳过（避免每周重判上个提交假红）。
+6. **S7 不拆卡**（与期 2 先例一致）：triage 判真实 diff，拆卡不改变通道；三个交付物同一 spec/验收；交 ⑦ 人工验收确认。
+7. **YAML 无本地解析器**（无 pyyaml/ruby/yq）：只做结构自检（0 tab / 7 job / 关键 run 行），真解析留待首推后 `workflow_dispatch`。
+8. **数字单源 = 189**：早期「73+2」只数了前两类，已作废（`gates-map.md` §5 保留分项）。
+9. **收口时删交接稿而非留档**（2026-11-27）：用户明确指示删除；交接稿是未跟踪文件（不进 `git diff`、无历史），留着必然成为下一处悬空引用（`HANDOFF.md` 已踩过一次）。有效信息先并入本文件与 `CHANGELOG-agent.md` 再删。
+10. **INDEX 数量口径以实测为准**：`find docs/agents -name "*.md" | wc -l` = 16。旧值「14 / cards×3」在期 3 落卡时就已过期（实际 5 张卡），本次一并修正，不留旧值。
 
 ## 下一步（离开本会话前的交接）
 
-1. **QA 二轮复验（增量）**：只回归 D-01 两个删除用例 + D-03 的 `main` 用例、改动文件原始输出、M1/M10/M11/G1/G3 复跑；不重跑全部用例。
-2. **架构师修 2 项非本卡缺陷**：`docs/agents/gates-map.md` 的 D-05 两处数字（M10 68→72、M11 45→54）与 D-09（M15 标 🟡 与图例矛盾）。
-3. **用户人签** `.spec/governance-phase2/spec.md` 的 `人签：____` → `姓名 2026-11-26`，再跑 `check-spec.sh` 应变绿。
-4. **人工验收 + 双人批准**（主理人 + `@706972745`）→ 通过后本卡收口，`CHANGELOG-agent.md` 追加验收结论。
-5. **提交时机仍待用户批准**：全部治理文件仍未 commit / 未 push（18 个改动文件）。
-6. 期 3 候选（`gates-map.md` 的 🔴 项）：M6 依赖白名单、M2/M3 吞错 lint、把 `triage-selftest.sh` 与 `check-spec.sh` 接入 CI（本轮按铁律未动 `agent-gates.yml`）。
+1. **用户人签两处 spec**：`.spec/governance-phase2/spec.md` 与 `.spec/governance-phase3/spec.md` 的**第 11 行**，`人签：____` → `姓名 2026-11-27`；然后各自跑 `bash scripts/check-spec.sh --spec <file>` 应变绿。
+2. **人工验收 + S12 双人批准**（主理人 + `@706972745`），并确认 S7「本次不拆卡」的解释。
+3. **commit / push**（需用户明确同意）→ 首次推送后 `workflow_dispatch` 实测 `agent-gates.yml` 的 **7 个 job**；本机无法执行 Actions。
+4. **另案（未做，照旧）**：① M1 真实 PR 接线（需先定「任务卡从哪来」）；② M12 金丝雀扩面（`canary-m2` / `canary-m6`）；③ 存量 **189 处**吞错清理（需含源码范围的任务卡）；④ CRLF 专项用例（S19–S21）；⑤ `docs/agents/gates-map.md` 是否进 M11 `TARGETS`（先定「期次卡引用算证据还是失效」口径）；⑥ spec「受影响文件」字段含历史路径（phase3 spec 第 9 行仍写已删的 `docs/agents/HANDOFF.md`）——**属人签时由人一并更正，Agent 不改 `.spec/**`**。
+5. 期 2 仍待人签与人工验收（`main` ahead 4 的 4 个 commit：`22aa331` / `3b2c3a9` / `92d2af1` / `7707ba6`）。
 
 ## 约束（写入范围 / 非目标）
 
-- 允许写：`.spec/`、`scripts/`（`triage.sh` / `triage-selftest.sh` / `check-spec.sh`）、`docs/agents/cards/`、`AGENTS.md`、`docs/agents/INDEX.md`、`docs/agents/inventory.md`（仅第 86 行）、`STATE.md`、`CHANGELOG-agent.md`、`docs/agents/metrics.md`；`docs/qa/` 下 QA 的报告只读挂范围。
-- **非目标**：不改任何源码（`src/`、`src-tauri/`、`tests/`、`tools/` 一个字节没动）；不改 `ci.yml` / `release.yml` / `agent-gates.yml`；不加依赖、不动 `pnpm-lock.yaml`；不改 `docs/agents/triage-rules.md`、`docs/agents/gates-map.md`、`docs/agents/load-bearing.md`、`CODEOWNERS`；**不 commit / 不 push**；手册原文只读。
+- 允许写（本次收口实际改了 6 个文件 + 删 1 个）：`AGENTS.md`（仅 M10 / M11 两行末格）、`docs/agents/INDEX.md`、`docs/agents/gates-map.md`、`CHANGELOG-agent.md`、`STATE.md`、`docs/agents/cards/2026-11-26-phase3.md`；删除 `docs/agents/HANDOFF-phase3.md`（未跟踪文件，不出现在 `git diff`）。
+- **非目标**：不改 `src/` `src-tauri/` `tests/` `tools/`；不改 `ci.yml` / `release.yml` / `agent-gates.yml`；不改任何 `.spec/**`（spec 不许动，更不许代签）；不改 `docs/agents/triage-rules.md`（S1–S12 一字不动）、`load-bearing.md`、`CODEOWNERS`、`scripts/**`；不加依赖、不动 `package.json` / `pnpm-lock.yaml` / `Cargo.*`；不 commit / 不 push；手册原文只读。
 
 ## 上下文健康度
 
-本会话交付完毕、无未完成事务。新会话按 `AGENTS.md` → `DECISIONS.md` → 本文件 → 任务卡（`docs/agents/cards/2026-11-26-phase2.md`）→ QA 报告（`docs/qa/phase2-acceptance-2026-11-26.md`）→ spec（`.spec/governance-phase2/spec.md`）顺序接手即可。
-**注意：全部治理文件仍未跟踪、未提交；换机器/重克隆/工作区被清理会丢。**
+期 3 收口完成、工程自检全绿；未完成事务只有**人签 + 人工验收 + push**。新会话按 `AGENTS.md` → `DECISIONS.md` → 本文件 → `docs/agents/cards/2026-11-26-phase3.md` → `.spec/governance-phase3/spec.md` → `docs/agents/gates-map.md` 顺序接手即可（交接稿已按用户指示删除，本文件即交接正本）。
+**注意：`main` ahead 4 未 push（期 2 的 4 个 commit），本轮 14 个改动文件未 commit；换机器/重克隆都会看不到这些改动。**
