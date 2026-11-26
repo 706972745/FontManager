@@ -32,8 +32,10 @@ pnpm install --frozen-lockfile   # 首次必需：未装依赖时前端单测会
 | G6 | `node tools/check-silent-paths.mjs src-tauri/windows/installer.nsi` | `FAIL 0`（安装器 `/S` 静默路径阻塞，手册 M2 同类） | 本地必跑 · CI | `FAIL 0 · WARN 2 · PASS`，EXIT 0 |
 | G7 | `node tools/route-c.mjs --assert-on` | 输出 `on`，EXIT 0（路线 C 开关必须开） | 本地必跑 · CI | `on`，EXIT 0 |
 | M1 | `bash scripts/check-scope.sh <任务卡.md>` | `通过`+EXIT 0；出现范围外文件 → `越界文件清单`+EXIT 1（整体打回） | 本地仅（每个任务收工前） | 正向 EXIT 0；反向故意写窄范围 → EXIT 1 并列出越界文件 |
-| M10 | `wc -l AGENTS.md` | < 150 行 | 本地仅 · 本地巡检 | 68 行 |
-| M11 | `bash scripts/check-doc-freshness.sh` | `无失效引用`+EXIT 0（规则/文档不得引用已删文件） | 本地仅 · 本地巡检 | 45 条路径引用、0 失效，EXIT 0 |
+| M10 | `wc -l AGENTS.md` | < 150 行 | 本地仅 · 本地巡检 | 72 行 |
+| M11 | `bash scripts/check-doc-freshness.sh` | `无失效引用`+EXIT 0（规则/文档不得引用已删文件） | 本地仅 · 本地巡检 | 54 条路径引用、0 失效，EXIT 0 |
+| M15 | `bash scripts/triage.sh --base HEAD --card <任务卡.md>` | 一行判级结论（可直接贴进任务卡「通道」）：`判级：fast（未命中 S1–S12；diff N 文件/M 行…）` 或 `判级：slow（命中 S12 …；S7 …）`。EXIT **0=fast / 1=slow / 2=用法错**（2 绝不静默放行）。改规则或脚本后先跑 `bash scripts/triage-selftest.sh` | 本地必跑（**写任务卡之前**） | 对本卡：slow（S12 治理文件 + S7 规模；S6/S9 命中在自测夹具，见卡内「判级留痕」）；selftest 截至 2026-11-26 实测 `PASS 35 / FAIL 0`，EXIT 0 |
+| spec | `bash scripts/check-spec.sh --spec <spec.md>` | slow lane ① 门禁（手册里无 M 编号，属人批准点）：9 字段非空 + 过期时间 ≥ 今天 + 人签非占位 + 承重墙对账；全过 `通过`+EXIT 0，任一失败逐条 `✗`+EXIT 1，用法错 EXIT 2 | 本地必跑（slow lane ① 收工前） | 四态实测 1/1/0/1；`.spec/governance-phase2/spec.md` 因「人签=____」判红 —— **设计意图，等人签** |
 
 非门禁工具（按需）：`node tools/check-panel-i18n.mjs`、`node tools/build-workshop-panel.mjs`、`node tools/nsis-fork-audit.js`。
 
@@ -62,6 +64,8 @@ pnpm install --frozen-lockfile   # 首次必需：未装依赖时前端单测会
 
 - **总导航 `docs/agents/INDEX.md`**（每份内部文档「是什么 / 谁何时读 / 对应手册哪章」+ 与手册 1.1 的差异附注；增删文档必须同步改它）
 - 业务规则 `docs/agents/rules/`（当前 1 条：`render-guard.md`）
+- **判级**：规则 `docs/agents/triage-rules.md`（S1–S12，唯一权威；**版本号以该文件首行为准，此处不维护副本**）→ 执行者 `scripts/triage.sh`（自测 `scripts/triage-selftest.sh`）；门禁映射表 `docs/agents/gates-map.md`
+- **任务卡与 spec 载体**：已启用任务卡 `docs/agents/cards/`（模板 + 影响分析）｜spec 目录 `.spec/`（模板 + `<feature-kebab>/spec.md`，人签前 `scripts/check-spec.sh` 判红）
 - 承重墙 `docs/agents/load-bearing.md`（LB-01~LB-10）｜冷启动盘点 `docs/agents/inventory.md`｜分期路线 `docs/agents/roadmap.md`｜度量与归因 `docs/agents/metrics.md`
 - 决议 `DECISIONS.md`｜任务状态 `STATE.md`｜变更日志 `CHANGELOG-agent.md`
 - 模板：影响分析 / 任务卡 / 回归清单 → `docs/agents/playbooks/`；门禁脚本与金丝雀 → `scripts/`

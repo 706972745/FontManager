@@ -21,6 +21,9 @@
 | `playbooks/impact-analysis.md` | 影响分析三问模板（slow lane ②） | 命中承重墙时，Agent 起草、人审 | 附录 A |
 | `playbooks/change-budget.md` | 变更预算模板（一次任务允许改多少） | 排期与判定是否拆任务时 | 附录 B |
 | `playbooks/regression-suite.md` | 回归清单骨架（65 个测试文件按模块分组） | 影响分析收尾、列回归项时 | 5.2 测试建设节奏 |
+| `triage-rules.md` | 判级规则 S1–S12（**唯一权威副本**；版本号以 `triage-rules.md` 首行为准，别处不维护副本）+ §5 正反例表 + §6 承重墙路径表 | **写任务卡之前必读**；`../../scripts/triage.sh` 按编号实现，不许增删规则 | 3.2（M15，必须是代码） |
+| `cards/` | **已启用**任务卡实例目录（`cards/TEMPLATE.md` + `YYYY-MM-DD-<任务>.md`），含附录 A 影响分析实例 | 每个任务开工：复制模板 → 写预算 → 收工跑 `../../scripts/check-scope.sh` | 附录 A + 附录 B + 第四部分 ③ |
+| `../../.spec/` | 一功能一份 spec（`../../.spec/TEMPLATE.md` + `<feature-kebab>/spec.md`），`../../scripts/check-spec.sh` 机械判定 | slow lane ①；人签前**唯一**能提前声明"会碰哪些承重墙"的载体 | 1.1 + 第四部分 ① + 附录 E |
 
 ## 背景与度量（非每会话必读）
 
@@ -28,7 +31,8 @@
 |------|--------|------------|---------|
 | `inventory.md` | 冷启动盘点：事故史 14 条 / 决议 10 条 / 红线素材；§3 §4 已标"作废，仅历史背景" | 做影响分析、写规则、判需求等级时当素材查 | 2.4 冷启动盘点 |
 | `roadmap.md` | 期 0–期 3 分期路线、验收指标、放弃/回退信号、构建环境结论 | 排期、判断"这一步该不该现在做" | 第九部分 |
-| `metrics.md` | 5 结果指标 + 8 条归因标签 L0–L7 + 最小可行采集口径 | 每周看板（周一 15 分钟）、季度归因复盘 | 7.1 + 附录 J + 8.3 |
+| `metrics.md` | 5 结果指标 + 8 条归因标签 L0–L7 + 最小可行采集口径 + 判级分布口径 | 每周看板（周一 15 分钟）、季度归因复盘 | 7.1 + 附录 J + 8.3 |
+| `gates-map.md` | G1–G7 与 M1–M15 的映射矩阵：每条防线的执行位置、覆盖状态（🟢/🟡/🔴）、补齐期次 | 排期补门禁、问"这条防线到底谁在执行"时 | 1.2 + 3.2 + 5.1 + 第九部分 |
 | `../../CHANGELOG-agent.md` | Agent 变更日志，每次收工追加，按里程碑轮转 | 查"上次改了什么/为什么反转"；**返工率与越界率的分子来源** | 1.1 + 8.3 轮转 |
 | `../../CODEOWNERS` | 承重墙路径 → owner 必审 | GitHub review 时自动；改承重墙前确认 owner | 第〇部分 #6 + 2.3 |
 | `../qa/` | QA 验收报告（结论 + D-xx 问题编号 + 自检原始输出） | 验收签收时；返工率与逃逸 bug 率的数据来源 | 第四部分 七步（验收） |
@@ -38,6 +42,9 @@
 | 文件 | 是什么 | 谁 / 何时读 | 手册对应 |
 |------|--------|------------|---------|
 | `../../scripts/check-scope.sh` | M1 越界：diff 文件清单 vs 任务卡「写入范围」 | 每个任务收工前必跑 | M1 + 5.1 |
+| `../../scripts/triage.sh` | M15 判级引擎：按 `triage-rules.md` S1–S12 输出一行判级结论（0=fast / 1=slow / 2=用法错） | 写任务卡**之前**跑，判级行原样贴进「通道」字段 | 3.2（M15） |
+| `../../scripts/triage-selftest.sh` | M15 自测：临时 git 仓构造 S1–S12 正反例，断言退出码与证据行 | 改 `../../scripts/triage.sh` 或 `triage-rules.md` 之后立即跑；收工前必跑 | 3.2 末段（判级必须可测试） |
+| `../../scripts/check-spec.sh` | spec 门禁：9 字段齐全 / 未过期 / 人签有效 / 承重墙对账（5 条全过才 0） | slow lane ① 收工前；改任何 spec 后 | 第四部分 ① + 附录 E |
 | `../../scripts/check-doc-freshness.sh` | M11 文档新鲜度：文档引用的仓库路径是否还存在 | 改任何规则/文档后跑；收工前必跑 | M11 |
 | `../../scripts/canary/` | M12 金丝雀：注入已知坏 diff 验证门禁还能拦 | 每周一次；门禁改动后立即 | M12 + 7.2 |
 | `../../scripts/smoke/golden-path.sh` | 黄金路径冒烟：构建产出 → 启动兜底 → 核心单测 → i18n → 三道路径安全闸；任一项 FAIL 即红 | 发版前必跑；改动涉及启动链 / 状态机 / 套字链时 | 5.2（冒烟入承重墙，人签） |
@@ -46,10 +53,10 @@
 ## 附注：与手册 1.1 目录结构的差异（均为现状说明，不是偏离）
 
 1. 本目录上一级 docs/ 下同时存在**公库产品文档** `../PLUGINS.md`、`../TRANSLATING.md`、`../多软件共用插件库.md` —— 手册 1.1 只画 Agent 记忆骨架，不排斥产品文档，属正常共存。
-2. 手册 1.1 的 .spec/（每功能一份 spec）本仓**尚无**，期 2 spec 门禁上线时建。
+2. 手册 1.1 的 `../../.spec/`（每功能一份 spec）本仓**已建**（期 2）：`../../.spec/TEMPLATE.md` + `../../.spec/README.md` + `../../.spec/governance-phase2/spec.md`，机械判定在 `../../scripts/check-spec.sh`。
 3. 手册 2.1 ⑤「模块级 AGENTS.md」本仓**无**：单仓单应用，无子项目就近规则；如未来出现子包需另议。
 4. 手册 1.1 未画 QA 报告目录：本仓把它们放在 `../qa/`，与 docs/agents/ 平级（QA 报告不是 Agent 记忆，是验收证据）。
-5. 数量：本目录现 **9 个 .md**（INDEX / inventory / load-bearing / metrics / roadmap / rules×1 / playbooks×3），手册 1.1 上限 30 个，余量充足；过期即删、不归档。
+5. 数量：本目录现 **14 个 .md**（顶层 7：INDEX / inventory / load-bearing / metrics / roadmap / triage-rules / gates-map；rules×1、playbooks×3、cards×3），手册 1.1 上限 30 个，余量充足；过期即删、不归档。
 6. 入口唯一性：本仓**无** CLAUDE.md / .cursorrules（实测），故手册 2.5 单源投影与 M14 漂移检查当前不适用。
 7. **`../../scripts/` 与 `../../tools/` 是两套不同用途的脚本目录**，别混：`../../scripts/` = 本体系新增的**治理门禁**（`../../scripts/check-scope.sh` / `../../scripts/check-doc-freshness.sh` / `../../scripts/canary/`，对应手册 1.1 的 scripts/）；`../../tools/` = 产品**自有**的构建与检查脚本（`../../tools/check-silent-paths.mjs`（G6）/ `../../tools/route-c.mjs`（G7）/ `../../tools/check-panel-i18n.mjs` / `../../tools/build-workshop-panel.mjs` / `../../tools/nsis-fork-audit.js` / `../../tools/make-icons.py`），属源码区、手册 1.1 未提及。门禁命令表里 G6 与 G7 调的是 tools/，M1 与 M11 调的是 scripts/。
 8. 手册 1.1 的 docs/agents/ 图里没有 `INDEX.md` / `metrics.md`：前者是本仓的导航补充（数量增长后的定位成本），后者对应手册第七部分 7.1 与附录 J 的落地要求。
