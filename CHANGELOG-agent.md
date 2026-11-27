@@ -2,6 +2,28 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-27 · 滚动抖动修复 C1/C2（网格估高对齐真实行高 + 卡片换字去掉 100ms 空档）
+
+**做了什么**
+
+- **C1 网格估高对齐真实行高**：`src/components/FontGrid.tsx` 的 `estimateSize` 从 `120 + SIZES[sizeIndex] * 1.5` 换成新模块 `src/lib/gridMetrics.ts` 的纯函数 `gridRowHeight(sizePx)`。旧值 32 档估 168、真机 210（低估 20%），96 档估 264、真机 214.6（高估 49.4px / 18.7%）—— 估高一偏，总高就偏，滚动条拇指会在滚动过程中被逐行「补高」而变长，`scrollToIndex` 远距跳转也会「先落错再挪」。新算式逐项从 CSS 推导（`app.css:8131-8141` 的 `padding: 20/22` + `border-bottom: 1px` + `min-height: 196`、`:1098-1100` 的 `.grid-row` 14、头部 **28**（见下）、`:8256-8260` 的预览 `padding-top: 10`、`:8261` 的 `line-height: 1.15`，以及 `FamilyCard.tsx:384` 的**内联** `minHeight: size * 1.35`），推导过程写在模块顶部注释里。虚拟化的其余参数（`overscan` / `getItemKey` / `measureElement`）一个没动 —— 只修初值，实测校正照旧。
+- **算式的实证结论（两处与评审粗算不同，均已按 CSS 逐行核过）**：① 头部是 **28**，不是 `.card-head` 声明的 `min-height: 16px`（16 只是下限，被行内最高控件顶开：星标 `.star-btn { width/height: var(--ctl-h) }`，`app.css:12271-12280` 配 `--ctl-h: 28px`，`tokens.css:131` / `:180`，由 `FamilyCard.tsx:352-360` 的 `<StarRating />` 渲染；同排其余元素 16 / 16 / ≈19.5 / 19 / 13 都够不到 28）；② `min-height: 46px` 那条 CSS 不参与计算 —— 被 `FamilyCard.tsx:384` 的内联 `minHeight: size * 1.35` 顶掉，所以 96 档预览块是 129.6 而不是一行字的 110.4。据此：8/14/18/24/32/48/64 七档内容高（28 + 预览块）最高 114.4，加 43 的内边距与下边框 = 157.4 < `min-height: 196` ⇒ 行高都是 **210**；96 档 28 + 129.6 = 157.6，+43 = 200.6 > 196 ⇒ 行高 **214.6**。越界临界点是内容高 ≥153（预览块 ≥125 ⇒ 字号 ≈92.6px），所以 8 档里只有 96 一档走外推分支；`tests/gridMetrics.test.ts` 用 92/93/120/400 四档把这条外推分支钉死，防止有人把函数简化成 `return 210`。
+- **C1 的一处返工（QA 复核抓到的 P1，已修）**：第一版把头部按 `min-height: 16px` 取 16，于是 96 档被算成 210、真机是 214.6（差 4.6px，超出 2px 验收线）。改成 28 后重算：7 档 210 / 96 档 214.6，测试期望表与临界点用例（101 → 92/93）一并更正。教训写进 `gridMetrics.ts` §4：**「下限 + 内容撑开」的盒子必须按最高子元素取，不能按 min-height 取。**
+- **C2 卡片换字去掉 100ms 空档**：`src/components/FamilyCard.tsx` 的预览区 `AnimatePresence` 从 `mode="wait"` 改为 `mode="popLayout"`。原来 `wait` 模式要求「待加载占位」先跑完 `exit`（100ms）才允许真字体节点挂载 —— 用户看到的「先灰后黑」就是这个空档，不是字形解码迟到。`popLayout` 在 commit 期间（早于浏览器绘制）给退出节点注入 `position: absolute !important` + 实测宽高与 top/left，因此新节点当帧进入、退出节点不占文档流（`.card-preview` 是 `display: flex; gap: 8px`，两个 `<p>` 同时留在流里会并排把真字挤到右边 —— 这个失败态被彻底排除）。减少动效（系统 `useReducedMotion` 或软件内 `motionPref === "reduced"`）时 exit 时长压到 0 = 瞬时切换。只改 `pending → real` 这一对：`noscript` / `thumb` / `failed` 的 `initial` / `animate` / `transition`（`spring` / `INTRO_OFF`）一字未动，入场曲线仍来自 `design/springs.ts`。
+- **同轮评审裁定留档**（供任务卡 §1 引用）：外部《文字密集界面的滚动舒适度优化方案》6 项里 4 项在本仓为空操作或负收益 —— 5.1「字体先加载后挂载」与 `createFaceLru` 双上限 / `MAX_INFLIGHT_DECODE=6` 正面冲突且网格不挂载就量不到高度（自锁）；5.2 `contain: strict` 在本仓是空操作（`.preview-text` 早已 `nowrap+ellipsis`、气泡走 `.hover-hint` 浮层、菜单走 portal、开关热区在 padding 内）；5.3 文档自身已撤回；5.5 与本仓 `scrollToIndex` 双写冲突；5.6 针对不存在的写法。仅 5.4（位置地标）是真缺失项，但中文族名取不出拼音首字母、排序键 `name` ≠ 显示名，实际 1.5~2 人日，不在本次范围。
+
+**涉及文件**
+
+```
+新增  src/lib/gridMetrics.ts          （纯函数 gridRowHeight + CSS 推导注释）
+新增  tests/gridMetrics.test.ts       （6 个用例：8 档逐档钉死 7×210 + 96→214.6；外推分支用 92/93/120/400 钉住）
+修改  src/components/FontGrid.tsx      （import + estimateSize 改用它，其余虚拟化参数未动）
+修改  src/components/FamilyCard.tsx    （AnimatePresence mode wait→popLayout；pending 的 exit 接 noMotion）
+修改  CHANGELOG-agent.md / STATE.md / docs/agents/INDEX.md
+```
+
+**判据（本机实测）**：`pnpm test` → `tests 529 / pass 528 / fail 0 / skipped 1`（不含新文件时基线 523，**净增 6 条、0 条消失**）· Revert 验证：`gridRowHeight` 改回 `120 + sizePx*1.5` → 新测试 `pass 1 / fail 5`（actual 132 / 168 / 264 / 258 / 120），改回后 `pass 6 / fail 0` · M1 `check-scope.sh` EXIT 0。版本号、依赖、`momentumScroll.ts`、`tokens.css`、`springs.ts` 均未动。（`pnpm build` 在头部改 28 前后各跑过一次：`✓ built in 15.75s` / `13.87s`，两次都是 `tsc` + `vite build` 全通。）
+
 ## 2026-11-27 · 仓库分离（公开仓 / 私有备份仓）+ 公开仓发 v2.8.1
 
 **做了什么**

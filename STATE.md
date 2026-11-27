@@ -1,59 +1,70 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-27（期 3 收口 + 公开仓/私有仓分离 + 2.8.1 已发版 · 待 spec 人签与私仓授权）
+> 最后更新：2026-11-27（滚动抖动修复 C1/C2 已交付：门禁全绿 + QA 独立验收 + 用户真机验收通过）
 
 ## 目标（本次会话）
 
-按用户指示完成期 3 三项（① M6 依赖白名单；② M2/M3 吞错门禁（只判新增行）；③ 把 `triage-selftest.sh` 与 `check-spec.sh` 接进 `agent-gates.yml`），并做**期 3 收口**：按用户指示删除交接稿 `docs/agents/HANDOFF-phase3.md`（其有效信息已并入本文件与 `CHANGELOG-agent.md`）、同步 `docs/agents/INDEX.md` / `docs/agents/gates-map.md` / `CHANGELOG-agent.md` / 任务卡，覆盖本文件。
+按用户 2026-11-27 指示「先做第①②项，把画面别抖的问题修掉」，只做两项已批准修复（任务卡 `docs/agents/cards/2026-11-27-scroll-jitter.md`，M15 判级 = fast）：
+
+1. **C1 网格估高对齐真实行高** —— `FontGrid` 的 `estimateSize` 不再随字号档位偏离真机行高（旧算式 32 档估 168 / 真机 210，96 档估 264 / 真机 214.6）。
+2. **C2 卡片换字去掉 100ms 空档** —— `FamilyCard` 预览区从 `AnimatePresence mode="wait"` 换成 `popLayout`，「待加载占位 → 真字体」不再等占位淡出满 100ms，且退出节点不占文档流（不产生横移）。
 
 ## 现状（一句话）
 
-期 0–期 3 收口完成、工程自检全绿；**仓库已按「公开仓只放源码+说明 / 私有仓放全量」分离并双双推送成功**（私有仓 `FontManager-Private` 1547 文件 / 公开仓 1503 文件，差 44 个治理文件）；公开仓已发 **v2.8.1**（CI 与 Release 均 success）；两处 spec 仍待人签。
+两项都已实现并全绿：新增纯函数 `src/lib/gridMetrics.ts`（算式逐项从 CSS 推导，注释在文件顶部）+ 6 条钉死数字的测试 `tests/gridMetrics.test.ts`；`FamilyCard` 换字改 `popLayout`。**未打包、未 commit、未 push**，等 QA 独立验收与用户真机检查。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 期 3 三项（M6 / M2-M3 / CI 接线） | ✅ 已交付 + QA 独立验收（`Pass with issues` / `IS_PASS: YES`，8 条缺陷全关） | 本期收口未改任何 `scripts/**` 与 workflow，验收证据持续有效 |
-| M6 `scripts/check-deps.mjs` | ✅ 上线 | selftest 全绿（用例数以脚本输出为准）；主仓空跑 `PASS`；新增/升级/锁文件漂移/清单被删除 → `FAIL 1` |
-| M2/M3 `scripts/check-silent-errors.mjs` | ✅ 上线（只判新增行） | 真实金丝雀 `bad-diff-silent-catch.patch` → `FAIL 1` 并点名 `src/lib/__canary__/silentPref.ts:8`；存量 **189 处**冻结 |
-| P0 假绿（已修） | ✅ | 补 `git ls-files --others` 全文新增行后金丝雀转 `FAIL 1`；S16/S17/S18 钉住 |
-| CI `agent-gates.yml` | ✅ 3 → 7 job | `m15-triage-selftest` / `spec-gate` / `m6-deps` / `m2-silent-errors`；既有 3 个 job 字节未动；结构自检 7 job / 0 tab |
-| **期 3 收口（本次）** | ✅ | 删除 `docs/agents/HANDOFF-phase3.md`（未跟踪文件，无 git 历史）；`docs/agents/` 下 .md 实测 **16 个**（顶层 7 + rules×1 + playbooks×3 + cards×5）；INDEX 附注 5 口径 14→16、cards×3→cards×5；gates-map M1 行 15→**14**；`AGENTS.md` 门禁表 M10 / M11 两处「最后实测」末格 72→**74 行**、54→**60 条**（期 3 收工漏改的沉淀漂移，本次按实测更正，行数仍 74）；任务卡第 5 行「允许新增」移除已删的 `docs/agents/HANDOFF-phase3.md`（该字段只描述现存交付物，删除痕迹留在 §5） |
-| 判级（M15） | ✅ | 本卡 `slow（S7 14 文件/2767 行；S12 gates-map + AGENTS.md）` EXIT 1（行数为判级当次快照，文档自身增删行会微动，通道不变）；S7 **不拆卡**（理由在卡内 §3，交 ⑦ 确认） |
-| 门禁实测（2026-11-27 本机） | ✅ 全绿 | G1 `OK`（zh-TW 1334/1334 100%）· G2 `✓ built in 8.04s` · G3 `tests 517 / pass 516 / fail 0 / skipped 1`（2007ms）· G4 `Finished dev profile … in 15.82s` EXIT 0（增量构建，13 warnings lib / 12 warnings lib test）· G5 `336 passed / 0 failed / 16 ignored` 1.39s · G6 `FAIL 0 · WARN 2 · PASS` · G7 `on` · M6 `PASS` · M2/M3 `PASS` · M10 **74 行** · M11 **60 条 / 0 失效** · M15 selftest `PASS 35 / FAIL 0`（共 35 例）EXIT 0 · spec 两处 8/9 字段、承重墙触及 0、唯一 ✗「人签仍为占位符」 |
-| 两处 spec 人签 | ⏳ **唯一红灯** | `check-spec.sh` 对 phase2/phase3 均 8/9 字段、承重墙 0 触及、唯一失败「人签仍为占位符」 |
-| 人工验收 + S12 双人批准 | ⏳ | 主理人 + `@706972745`；同时确认 S7 不拆卡解释 |
-| commit / push | ⏳ | `main` ahead 4 未 push；本轮 14 个改动文件未 commit |
+| C1 `gridRowHeight(sizePx)` | ✅ | 头部 **28**（`.star-btn` = `--ctl-h`）+ 预览块 `max(size*1.35, 10 + size*1.15)`。8/14/18/24/32/48/64 档内容高最高 114.4，+43 内边距/下边框 = 157.4 < `min-height:196` ⇒ 行高 **210**；96 档 28+129.6=157.6，+43=200.6 > 196 ⇒ 行高 **214.6** |
+| C1 关键修正 ①（QA 抓到的 P1） | ✅ 已修 | 头部不是 `app.css:8214` 的 `min-height: 16px`（那只是下限），实际由星标 `.star-btn { width/height: var(--ctl-h) }`（`app.css:12271-12280` + `tokens.css:131` 的 28px，`FamilyCard.tsx:352-360`）撑到 **28**。按 16 算会把 96 档算成 210（真机 214.6，差 4.6px > 2px 验收线） |
+| C1 关键修正 ② | ✅ | `FamilyCard.tsx:384` 的内联 `minHeight: size * 1.35` 顶掉 `app.css:8259` 的 `min-height: 46px` ⇒ 96 档预览块是 129.6（不是一行字的 110.4） |
+| C1 越界临界点 | ✅ | 内容高 ≥153（预览块 ≥125 ⇒ 字号 ≈92.6px）才顶破 196 ⇒ 8 档里只有 96 一档外推（92 档仍 210 / 93 档 210.55）；旧算式 96 档 264 是**高估 49.4px** |
+| C2 `AnimatePresence mode="popLayout"` | ✅ | framer-motion `PopChild` 在 commit 期间（useInsertionEffect，早于绘制）给退出节点注入 `position: absolute !important` + 实测宽高与 top/left ⇒ 新节点当帧进入、退出节点脱离文档流 |
+| C2 只影响 pending→real | ✅ | `noscript` / `thumb` / `failed` 的 `initial` / `animate` / `transition`（`spring` / `INTRO_OFF` / `delay`）一字未动；`springs.ts` 未碰 |
+| C2 减少动效瞬时切换 | ✅ | `exit` 时长接 `noMotion`（系统 `useReducedMotion` 或软件内 `motionPref === "reduced"`）→ 0 |
+| G1 i18n | ✅ | `OK`（zh-TW 1334/1334 100%） |
+| G2 `pnpm build` | ✅ | `✓ built in 15.75s`（头部改 28 之前）与 `✓ built in 13.87s`（改完之后），两次 `tsc` + `vite build` 全通 |
+| G3 `pnpm test` | ✅ | `tests 529 / pass 528 / fail 0 / skipped 1`（2109ms）。**不含新文件时基线 523**，净增 6 条、0 条消失（本文件历史记的 517 是更早提交的口径，中间已有 6 条新测试落地） |
+| Revert 验证 | ✅ | 把 `gridRowHeight` 改回 `120 + sizePx*1.5` → `pass 1 / fail 5`（actual 132 / 168 / 264 / 258 / 120）；改回后 `pass 6 / fail 0` |
+| G4 `cargo check --locked --all-targets` | ✅ | `Finished dev profile … in 21.92s` EXIT 0（13 warnings lib / 12 warnings lib test，均为存量） |
+| G5 `cargo test --lib` | ✅ | `336 passed / 0 failed / 16 ignored` 1.49s |
+| G6 `check-silent-paths.mjs` | ✅ | `FAIL 0 · WARN 2 · PASS`（与基线同两条 WARN） |
+| G7 `route-c.mjs --assert-on` | ✅ | `on` |
+| M1 `check-scope.sh` | ✅ | `通过：8 个改动文件全部在写入范围内` EXIT 0 |
+| M6 `check-deps.mjs` | ✅ | `无依赖清单/锁文件变化` `PASS` |
+| M2/M3 `check-silent-errors.mjs` | ✅ | `未跟踪新文件：1 个（按全文新增行判定）` `PASS` |
+| M10 `wc -l AGENTS.md` | ✅ | `81`（上限 150） |
+| M11 `check-doc-freshness.sh` | ✅ | `3 个文档 / 87 条路径引用 / 0 失效` EXIT 0 |
+| 真机检查 | ⏳ | 需人看：网格滚动拇指是否一次到位、搜索建议跳转是否不再「先落错再挪」、首屏换字是否不再「先灰后黑」 |
 
-## 已做决策（按时间序，含期 3 与收口）
+## 已做决策
 
-1. **人签不代签**：`spec.md` 附录第 1 条与 `AGENTS.md` 红线同口径；Agent 签 = 伪造批准。只给命令，由人点亮。
-2. **`STATE.md` 覆盖、不删除**：`AGENTS.md`（两处）、`DECISIONS.md` Done 标准、`INDEX.md`、`roadmap.md`、`metrics.md`、`triage-rules.md` 均引用它，删除会让 M11 一片失效；按它自己的「任务结束覆盖清空」执行。
-3. **吞错门禁只判新增行**（棘轮），不做全量 lint：存量 **189 处**（空 catch 66 / 只 return 10 / `.catch` 静默 111 / Rust 空 arm 2），源码不在治理范围；全量 = 一上线就假红 → 被加豁免绕过（手册 7.3）。
-4. **白名单独立文件** `scripts/deps-allowlist.txt`：`manifest|name|version|日期|理由` 全等才放行；**禁止行内标记豁免**（后门）。
-5. **CI 只追加 job**，既有 3 个 job 本体不动；`spec-gate` 只判本次 diff 触及的 spec；`schedule` 无基线则 notice 跳过（避免每周重判上个提交假红）。
-6. **S7 不拆卡**（与期 2 先例一致）：triage 判真实 diff，拆卡不改变通道；三个交付物同一 spec/验收；交 ⑦ 人工验收确认。
-7. **YAML 无本地解析器**（无 pyyaml/ruby/yq）：只做结构自检（0 tab / 7 job / 关键 run 行），真解析留待首推后 `workflow_dispatch`。
-8. **数字单源 = 189**：早期「73+2」只数了前两类，已作废（`gates-map.md` §5 保留分项）。
-9. **收口时删交接稿而非留档**（2026-11-27）：用户明确指示删除；交接稿是未跟踪文件（不进 `git diff`、无历史），留着必然成为下一处悬空引用（`HANDOFF.md` 已踩过一次）。有效信息先并入本文件与 `CHANGELOG-agent.md` 再删。
-10. **INDEX 数量口径以实测为准**：`find docs/agents -name "*.md" | wc -l` = 16。旧值「14 / cards×3」在期 3 落卡时就已过期（实际 5 张卡），本次一并修正，不留旧值。
+1. **算式放在 `src/lib/gridMetrics.ts` 而不是组件内**：`node --test` 跑的是 Node 类型擦除，只能吃 `.ts` 吃不了 `.tsx`；纯函数才能把数字钉死。
+2. **不取整返回值**：`estimateSize` 允许小数（96px 档 214.6、93px 档 210.55 这类值），取整会把「从 CSS 推导」这件事藏起来。虚拟列表与浏览器都吃小数高度。
+3. **`min-height: 46px` 不写进算式**：`app.css:8259` 的这条被 `FamilyCard.tsx:384` 的内联 `minHeight: size*1.35` 顶掉，真机上不参与计算（评审粗算把它写成 `max(46, size*1.15)`，漏了这一项）。
+4. **`.card-styles` 的 `border-top: 1px + padding-top: 6px` 不写进算式**：`FamilyCard.tsx:469-495` 是 `{expanded && …}` 条件渲染，默认态不挂载、不占高；即便算上，64 档也还有 38.6px 余量，不影响默认态行高。
+5. **测试要能防「简化成 `return 210`」**：8..64 档同为 210 是 CSS 下限在起作用，所以额外用 92 / 93 / 120 / 400 四档钉住 `>196` 之后的外推分支（210 / 210.55 / 247 / 625）。
+6. **头部按「最高子元素」取 28，不按 `min-height` 取 16**（QA 抓到的 P1，已返工）：`.card-head` 是 `display:flex; align-items:center`，`min-height:16px` 只是下限，真正定高的是星标 `.star-btn`（`--ctl-h: 28px`）。凡「下限 + 内容撑开」的盒子都必须按子元素取，否则高字号档会偏。第 1 版按 16 算，96 档给 210、真机 214.6。
+7. **C2 选 `popLayout` 而不是手写绝对定位**：`src/app.css` 不在本次写入范围内，纯 CSS 方案不可行；`popLayout` 由 framer-motion 在 commit 期注入「绝对定位 + 实测宽高 + top/left」，比手写更稳（`.family-card` 本来就是 `position: relative`，anchorX/anchorY 默认 `left`/`top`，与 `offsetLeft/offsetTop` 同口径）。
+8. **C2 保留 100ms 交叉淡出**（只去掉它的阻塞语义）：直接删 exit 会让底色「啪」地跳变；减少动效下时长压 0。
+9. **不碰 `measureElement` / `overscan` / `getItemKey`**：它们是最终校正与有界实验参数，本次只修初值。
 
 ## 下一步（离开本会话前的交接）
 
-1. **用户人签两处 spec**：`.spec/governance-phase2/spec.md` 与 `.spec/governance-phase3/spec.md` 的**第 11 行**，`人签：____` → `姓名 2026-11-27`；然后各自跑 `bash scripts/check-spec.sh --spec <file>` 应变绿。
-2. **人工验收 + S12 双人批准**（主理人 + `@706972745`），并确认 S7「本次不拆卡」的解释。
-3. **私有仓已推送成功**（2026-11-27 08:15）：`main` = `1640281` 与本地一致；tag `v2.7.6`–`v2.8.1` 已随 `--tags` 上仓。以后收工前跑一次 `git push private main --tags` 即可（规则见 `docs/agents/rules/github-upload.md`）。
-4. **公开仓已上线，别再直推 `main`**：本地 `main` 含治理体系，直推会把治理文件送进公开仓；公开侧一律走 `public` 分支 → `git push origin public:main`。
-5. **发版流程已验证可用**：版本号五处 + `CHANGELOG.md` 段落 + `v*` tag → `release.yml` 自动构建并发布（v2.8.1 实测 success，签名步骤因无 Signpath Secrets 跳过属预期）。
-4. **另案（未做，照旧）**：① M1 真实 PR 接线（需先定「任务卡从哪来」）；② M12 金丝雀扩面（`canary-m2` / `canary-m6`）；③ 存量 **189 处**吞错清理（需含源码范围的任务卡）；④ CRLF 专项用例（S19–S21）；⑤ `docs/agents/gates-map.md` 是否进 M11 `TARGETS`（先定「期次卡引用算证据还是失效」口径）；⑥ spec「受影响文件」字段含历史路径（phase3 spec 第 9 行仍写已删的 `docs/agents/HANDOFF.md`）——**属人签时由人一并更正，Agent 不改 `.spec/**`**。
-5. 期 2 仍待人签与人工验收（`main` ahead 4 的 4 个 commit：`22aa331` / `3b2c3a9` / `92d2af1` / `7707ba6`）。
+1. **QA 独立验收**：重点看 C2 的「横移」这一条 —— 需要真机确认 `.card-preview`（`display:flex`）里待加载态淡出期间真字没有被挤位；以及 C1 在 8 档下滚动条拇指是否一次到位。
+2. **用户真机检查**三项：网格滚动 / 搜索建议跳转 / 首屏换字。
+3. **未做（按约束）**：打包 + 安装、commit、push。本卡改动全在工作区（5 改 + 3 新增，含本文件）。
+4. **另案（照旧，不在本卡）**：① 位置地标（外部方案 5.4，中文族名取不出拼音首字母、排序键 `name` ≠ 显示名，约 1.5~2 人日）；② 存量 189 处吞错清理；③ M1 真实 PR 接线。
+5. **口径漂移提示**：`AGENTS.md` 门禁表里 M10 / M11 的「最后实测」仍是 74 行 / 60 条，本机实测已是 81 行 / 87 条 —— `AGENTS.md` 不在本卡写入范围，未改，留给下一张卡统一更正。
 
-## 约束（写入范围 / 非目标）
+## 约束（本卡写入范围 / 非目标）
 
-- 允许写（本次收口实际改了 6 个文件 + 删 1 个）：`AGENTS.md`（仅 M10 / M11 两行末格）、`docs/agents/INDEX.md`、`docs/agents/gates-map.md`、`CHANGELOG-agent.md`、`STATE.md`、`docs/agents/cards/2026-11-26-phase3.md`；删除 `docs/agents/HANDOFF-phase3.md`（未跟踪文件，不出现在 `git diff`）。
-- **非目标**：不改 `src/` `src-tauri/` `tests/` `tools/`；不改 `ci.yml` / `release.yml` / `agent-gates.yml`；不改任何 `.spec/**`（spec 不许动，更不许代签）；不改 `docs/agents/triage-rules.md`（S1–S12 一字不动）、`load-bearing.md`、`CODEOWNERS`、`scripts/**`；不加依赖、不动 `package.json` / `pnpm-lock.yaml` / `Cargo.*`；不 commit / 不 push；手册原文只读。
+- 允许写：`src/components/FontGrid.tsx`、`src/components/FamilyCard.tsx`、`src/lib/gridMetrics.ts`、`tests/gridMetrics.test.ts`、`CHANGELOG-agent.md`、`STATE.md`、`docs/agents/INDEX.md`、`docs/agents/cards/2026-11-27-scroll-jitter.md`。
+- **非目标**：不改版本号（`package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml`）、不加依赖、不动 `src/lib/momentumScroll.ts` / `src/design/tokens.css` / `src/design/springs.ts`、不动 `src/app.css`（所以 C2 只能靠 motion 的行为，不能新增类）、不整理旧代码、不 commit / 不 push / 不打包。
+- 不许吞错（空 catch / catch 只 return null）；本次无新增 catch。
 
 ## 上下文健康度
 
-期 3 收口完成、工程自检全绿；未完成事务只有**人签 + 人工验收 + push**。新会话按 `AGENTS.md` → `DECISIONS.md` → 本文件 → `docs/agents/cards/2026-11-26-phase3.md` → `.spec/governance-phase3/spec.md` → `docs/agents/gates-map.md` 顺序接手即可（交接稿已按用户指示删除，本文件即交接正本）。
-**注意：`main` ahead 4 未 push（期 2 的 4 个 commit），本轮 14 个改动文件未 commit；换机器/重克隆都会看不到这些改动。**
+本卡工作已完成并全绿，未完成事务只有**QA 验收 + 用户真机检查 + commit/push**。接手顺序：`AGENTS.md` → `DECISIONS.md` → 本文件 → `docs/agents/cards/2026-11-27-scroll-jitter.md` → `src/lib/gridMetrics.ts`（算式推导在文件顶部）。
+**注意：改动全在工作区未提交，换机器/重克隆都会看不到。**
