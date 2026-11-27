@@ -2,6 +2,26 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-27 · AGENTS.md 门禁表 G3 行实测数字对齐（67 文件 / 529 用例）
+
+**做了什么**
+
+- `AGENTS.md` G3 行一处两格：命令描述 `65 个文件` → `67 个文件`；末格 `tests 517 / pass 516 / fail 0 / skipped 1`，`2116ms` → `tests 529 / pass 528 / fail 0 / skipped 1`，`1918ms`。**行数不变**（`git diff --numstat` = `1 1`，`wc -l` 仍为 81，与 M10 格自洽）。
+- 为什么这条比 M10/M11 更值得修：G3 行同时承担「测试数不得较上次下降（手册 M7 单调性）」这个唯一防「删测试换绿灯」的机械约束。基线写 517、实际 529，参照失真等于单调性判断没有锚点。文件数 65 → 67 的两个新增文件，正是本日两张卡留下的（`tests/gridMetrics.test.ts` 等）。
+
+**没连带改的两处（有意）**：`docs/agents/roadmap.md:67` 同样写着「65 个文件 / 517」，但该表上方自带声明「期 1 排期快照，唯一权威副本在 `AGENTS.md`，不一致以 `AGENTS.md` 为准」——属设计上的历史快照；`docs/qa/phase1-acceptance-2026-11-26.md:296` 是那一期验收留痕。两者都保留原值，理由写进任务卡 §4.1 / §7.3。
+
+**涉及文件**
+
+```
+修改  AGENTS.md              （G3 行两格：67 个文件 + tests 529/pass 528/fail 0/skipped 1，1918ms）
+新增  .spec/agents-md-g3-metrics/spec.md                    （9 字段，人签 IIEOzo 2026-11-27）
+新增  docs/agents/cards/2026-11-27-agents-md-g3-metrics.md   （任务卡 + 影响分析 + 判级留痕 + 双人批准）
+修改  CHANGELOG-agent.md / STATE.md
+```
+
+**判据（本机实测）**：`find tests -name "*.test.ts" | wc -l` → `67`；`pnpm test` → `tests 529 / pass 528 / fail 0 / skipped 1`，`1918ms`；`wc -l AGENTS.md` → `81`；`check-doc-freshness.sh` → `87 条路径引用，无失效引用`；`check-spec.sh` → EXIT 0；`check-scope.sh` → `通过：3 个改动文件全部在写入范围内`；`triage.sh` → `slow（S12 治理文件 AGENTS.md；3 文件/108 行）`。双人批准 = `IIEOzo` + `TangQuan 2026-11-27`。
+
 ## 2026-11-27 · AGENTS.md 门禁表 M10 / M11 实测数字对齐（治理修账）
 
 **做了什么**

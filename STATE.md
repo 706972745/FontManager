@@ -1,33 +1,33 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-27（AGENTS.md 门禁表 M10/M11 修账完成 · slow lane + 双人批准走通）
+> 最后更新：2026-11-27（AGENTS.md 两张治理卡全部收口：M10/M11 + G3 · 双仓推送）
 
 ## 目标（本次会话）
 
-按用户 2026-11-27 指示「尾巴一用 A 方案，不用攒进下次」，为滚动抖动修复收工复核时发现的口径漂移单开一张治理卡，把 `AGENTS.md` 门禁表的 M10 / M11 实测数字改回真实值。任务卡 `docs/agents/cards/2026-11-27-agents-md-metrics.md`，spec `.spec/agents-md-metrics/spec.md`。
+按用户指示收掉滚动抖动修复收工复核发现的两批口径漂移（先「尾巴一用 A 方案」，再「G3 那两处也一起改」），都是**修账不是修功能**：`AGENTS.md` 门禁表是唯一速查口径，数字失真会把「上次体检结果」变成假证据。
 
-1. 列头「最后实测（2026-11-26 本机）」→ `2026-11-27 本机`
-2. M10 格 `74 行` → `81 行`
-3. M11 格 `85 条路径引用` → `87 条路径引用`
+| 卡 | spec | 改了什么 |
+|---|---|---|
+| `docs/agents/cards/2026-11-27-agents-md-metrics.md` | `.spec/agents-md-metrics/` | 列头日期 + M10 `74→81` + M11 `85→87` |
+| `docs/agents/cards/2026-11-27-agents-md-g3-metrics.md` | `.spec/agents-md-g3-metrics/` | G3 `65 个文件→67`、`tests 517/516→529/528`、`2116ms→1918ms` |
 
 ## 现状（一句话）
 
-三处已改、门禁全绿、双人批准走通；**`AGENTS.md` 除这三处外一字未动**（`git diff --numstat` = `3 3`）。**已 commit**（`f0da4f4` 是前一张卡；本卡尚未提交，见「下一步」）。
+两卡都改完、门禁全绿、双人批准走通（`IIEOzo` + `TangQuan`）；`AGENTS.md` 累计 `4 行` 变更（`3 3` + `1 1`），`wc -l` 仍为 **81** 与 M10 格自洽。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| `AGENTS.md` 三处修正 | ✅ | 列头日期 + M10 `81 行` + M11 `87 条路径引用、0 失效`；`git diff --numstat` = `3 3` |
+| `AGENTS.md` 修账 | ✅ | 列头日期 + M10 `81 行` + M11 `87 条` + G3 `67 文件 / 529 / 528 / 1918ms` |
 | M10 `wc -l AGENTS.md` | ✅ | `81`（上限 150） |
 | M11 `check-doc-freshness.sh` | ✅ | `通过：检查 87 条路径引用，无失效引用` |
-| `check-spec.sh` | ✅ | EXIT 0（`必填字段 9/9`、`人签：IIEOzo 2026-11-27`、`五条判定全过`、`承重墙触及 0`） |
-| M15 `triage.sh` | ✅ | `slow（命中 S12 治理文件 AGENTS.md；3 文件/141 行）` EXIT 1 |
-| M1 `check-scope.sh` | ✅ | `通过：3 个改动文件全部在写入范围内` EXIT 0 |
+| `check-spec.sh`（两卡） | ✅ | 均 EXIT 0（9/9 字段、人签 `IIEOzo 2026-11-27`、承重墙触及 0） |
+| M15 `triage.sh` | ✅ | 两张卡改完后均 `slow（命中 S12 治理文件 AGENTS.md）` |
+| M1 `check-scope.sh` | ✅ | 两卡均 `通过`（3 文件 / 3 文件） |
 | G2 `pnpm build` | ✅ | `✓ built in 7.55s` |
-| G3 `pnpm test` | ✅ | `tests 529 / pass 528 / fail 0 / skipped 1`（2005ms） |
+| G3 `pnpm test` | ✅ | `tests 529 / pass 528 / fail 0 / skipped 1`（1918ms）；`find tests -name "*.test.ts"` = **67** |
 | 双人批准（S12） | ✅ | spec 人签 `IIEOzo 2026-11-27`；S12 第二人 `TangQuan 2026-11-27` |
 | 前一张卡（C1/C2） | ✅ 已提交 | `f0da4f4`，8 文件 +405/-44，用户真机验收通过 |
-| 本卡提交 | ⏳ | 改动全在工作区：`AGENTS.md` / `CHANGELOG-agent.md` / `STATE.md` + 新增 spec + 卡 |
 
 ## 已做决策
 
@@ -39,9 +39,12 @@
 
 ## 下一步（离开本会话前的交接）
 
-1. **提交本卡**：`AGENTS.md` / `CHANGELOG-agent.md` / `STATE.md` + `.spec/agents-md-metrics/` + 卡片，建议 `docs(agents): 门禁表 M10/M11 实测数字对齐（74→81 / 85→87）`。
+1. **双仓推送**（按 `docs/agents/rules/github-upload.md`）：
+   - 私有仓：`git push private main --tags`（`main` 含全量源码 + 治理）
+   - 公开仓：切 `public` 分支，**只取 `f0da4f4` 里的 4 个源码文件**（`src/components/FontGrid.tsx`、`src/components/FamilyCard.tsx`、`src/lib/gridMetrics.ts`、`tests/gridMetrics.test.ts`），提交后 `git push origin public:main`；**绝不允许 `git push origin main`**，也不许把 `b235cc8` / G3 卡（纯治理）带上公开侧
+   - 推前必跑 §5 的黑名单 grep，**有输出就停**
 2. **尾巴二（静默安装）仍悬着**：现象已确认 —— `setup.exe /S` 退出码 0 但零落盘；`/S /D=<目录>` 两次都挂死到 150s 超时；对照手点图形向导能装成功（`uninstall.exe` 16:27 那次）。**根因未定**，最可能是 `both` 模式的 `MULTIUSER_EXECUTIONLEVEL Highest` 在非交互环境里等 UAC。下一步要么读 `.onInit` 静默分支的完整走向，要么装 Process Monitor 跑一次（需用户同意动工具）。**不要再去试静默安装**——这台机器上三次都失败。
-3. **下一张治理卡可捎带的**：G3 行 `517/516` → `529/528`、`65 个文件` 按实测复核（卡 §7.3 已列）。
+3. **G3 行已收口**（原「下一张治理卡可捎带」项），`AGENTS.md` 门禁表目前 M10 / M11 / G3 三处均与实测一致；**G2 行的 `built in …s` 是每次构建都会变的时长记录，按设计保留最后一次值，不视为漂移。**
 4. **另案（照旧）**：① 位置地标（外部方案 5.4，中文族名取不出拼音首字母、排序键 `name` ≠ 显示名，约 1.5~2 人日）；② 存量 189 处吞错清理；③ M1 真实 PR 接线；④ 期 2 / 期 3 spec 仍待人签。
 
 ## 约束（本卡写入范围 / 非目标）

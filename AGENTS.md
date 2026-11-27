@@ -33,7 +33,7 @@ pnpm install --frozen-lockfile   # 首次必需：未装依赖时前端单测会
 |---|------|------------------|---------|---------------------------|
 | G1 | `pnpm i18n:check`（=`node check-locales.mjs`） | `OK`，9 个语言包以 `en.json` 为基准、其余 8 个 `complete` | 本地必跑 | `OK`；8 个全 100%。各语言键数因复数类别而不同（de 1351 / es 1368 / fr 1368 / pt-BR 1368 / ru 1385 / ja·zh-CN·zh-TW 1334），以脚本输出为准 |
 | G2 | `pnpm build`（=`tsc && vite build`） | 类型错 + 构建错；必须看到 `✓ built in …`（2.4.3「发出去还是旧前端」事故的防线） | 本地必跑 · 发版前 · CI | `✓ built in 7.48s`，EXIT 0 |
-| G3 | `pnpm test`（=`node --test "tests/**/*.test.ts"`，65 个文件） | 全绿，`fail 0`；测试数不得较上次下降（手册 M7 单调性） | 本地必跑 · CI | `tests 517 / pass 516 / fail 0 / skipped 1`，2116ms |
+| G3 | `pnpm test`（=`node --test "tests/**/*.test.ts"`，67 个文件） | 全绿，`fail 0`；测试数不得较上次下降（手册 M7 单调性） | 本地必跑 · CI | `tests 529 / pass 528 / fail 0 / skipped 1`，1918ms |
 | G4 | `cd src-tauri && cargo check --locked --all-targets` | 编译错（含测试代码），`Finished` + EXIT 0 | 本地必跑 · CI | `Finished dev profile … in 8m 42s`，EXIT 0，13 warnings（冷构建，详见下方「Rust 侧实测环境」） |
 | G5 | `cd src-tauri && cargo test --lib` | Rust 单测全绿。**公库 CI 不跑，本地唯一防线** | 本地必跑 · 发版时 `release.yml` 跑 `cargo test --locked` | `336 passed / 0 failed / 16 ignored`，1.30s |
 | G6 | `node tools/check-silent-paths.mjs src-tauri/windows/installer.nsi` | `FAIL 0`（安装器 `/S` 静默路径阻塞，手册 M2 同类） | 本地必跑 · CI | `FAIL 0 · WARN 2 · PASS`，EXIT 0 |
