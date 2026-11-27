@@ -2,6 +2,34 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-27 · 发版 v2.8.2（公开仓 release）+ 修 M6 发版误报
+
+**做了什么**
+
+- **修 M6 的结构性误报**：发版要把 `[package] version` 从 2.8.1 推到 2.8.2，`src-tauri/Cargo.lock` 里 `fontmanager` 同名条目的 version 必然跟着变，而依赖区一个字节没动 → 旧判据只比较依赖事件，把这算成「疑似间接依赖漂移」直接 FAIL。M6 接在私有仓 `agent-gates.yml` 的 `m6-deps` job 上（PR/push 都跑），不修则每次发版提交都让 CI 变红。
+  - 新增 `isOwnVersionOnlyLockChange()`：只放行「锁文件里仅 workspace 自身包那一条的 version 行不同」。判据卡到最窄——包数/顺序/`name` 全等；**非自身包的块要求逐字节相同**；自身包只允许 `version = "…"` 一行不同；取不到 `[package] name` 返回 false 退回严格判定（fail closed）。
+  - **因此「改版本号的同时顺手偷换间接依赖」仍判 FAIL**，由新增的 C16 钉住。
+- **验证载体选 selftest 而非单测**：M6 的既有验证是 `scripts/check-deps-selftest.sh`（14 例），项目里没有 `node --test` 测 `.mjs` 脚本的先例，且脚本末尾直接 `main()`、无导出，强加单测要改结构、风险大于收益。新增 **C15**（只推版号 → PASS）、**C16**（改版号同时把 lock 里 `serde` 改成 9.9.9 → 仍 FAIL），共 16 例。夹具侧把基线 `Cargo.lock` 从「一行注释」扩成含 `selftest` + `serde` 两块的真实结构（原夹具构造不出本场景），`write_cargo()` 加第二参数支持指定版本号（不影响既有 C8 的单参数调用）。
+- **发版 v2.8.2**：五处版本号 + README 中英徽章；`CHANGELOG.md` 的 `[未发布]` 段收成 `[2.8.2] — 2026-11-27`，并**补上此前漏记的网格估高条目**（`[未发布]` 只记了插件清单那条）。公开仓 `origin/main` 比 `v2.8.1` 多 3 个已合入未发版的提交：`acc991e` 插件清单运行字段 / `e862d15` panel LF 固定 / `2b95694` 网格估高 + 换字空档。
+
+**涉及文件**
+
+```
+修改  scripts/check-deps.mjs            （新增 isOwnVersionOnlyLockChange + cargoPackageName；锁漂移分支加上发版例外）
+修改  scripts/check-deps-selftest.sh    （夹具 Cargo.lock 扩成真实分块；write_cargo 支持版本参数；新增 C15/C16）
+修改  package.json / src-tauri/tauri.conf.json / src-tauri/Cargo.toml / src-tauri/Cargo.lock  （版本号 2.8.2）
+修改  CHANGELOG.md                      （[未发布] → [2.8.2]，补网格估高条目）
+修改  README.md                         （版本徽章 2.8.1 → 2.8.2，中英两处）
+修改  docs/agents/cards/2026-11-27-agents-md-g3-metrics.md （补第 4 处人工验收签字）
+新增  .spec/release-2-8-2/spec.md                        （9 字段，人签 IIEOzo 2026-11-27）
+新增  docs/agents/cards/2026-11-27-release-2-8-2.md      （任务卡 + 判级留痕 + 影响分析 + 门禁输出）
+修改  CHANGELOG-agent.md / STATE.md
+```
+
+**判据（本机实测）**：`cargo check --locked` → `Finished dev profile ... in 35.00s`；M6 → 改前 `FAIL 1`（疑似间接依赖漂移）→ 改后 `PASS` 且输出「仅 workspace 自身包的 version 行变化（发版）」；`check-deps-selftest.sh` → `PASS 16 / FAIL 0`；C15/C16 Revert 验证（判据临时 `return false`）→ C15 变红、C16 保持绿，还原后 16/16；`triage-selftest.sh` → `PASS 35 / FAIL 0`；`pnpm build` → `✓ built in 8.65s`；`pnpm test` → `tests 529 / pass 528 / fail 0 / skipped 1`；`check-spec.sh` → 9/9 字段、人签 `IIEOzo 2026-11-27`、EXIT 0；`check-scope.sh` → `通过：11 个改动文件全部在写入范围内`；`triage.sh` → `slow（S4 依赖 src-tauri/Cargo.lock；10 文件/304 行）`。
+
+**S4 命中的性质**：`Cargo.lock` 的增删行**只有 `fontmanager` 自身 `version` 那一行**，依赖区段与 `Cargo.toml` 依赖表一个字节未动，**不涉及白名单**。本卡不命中 S12（`AGENTS.md` 未改），故不需要双人批准——双人批准是 S12 专属条件。
+
 ## 2026-11-27 · AGENTS.md 门禁表 G3 行实测数字对齐（67 文件 / 529 用例）
 
 **做了什么**

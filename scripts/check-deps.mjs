@@ -20,6 +20,8 @@
  *   基线有、当前没有                    → WARN  证据 `  - name（移除）`
  *   依赖区段变了但版本串没变            → WARN  证据 `  ! name（区段 A → B）`
  *   只有锁文件变化、对应清单无依赖级增删改 → FAIL 证据 `  ! <lock> 变化但 <manifest> 依赖无实质变化（疑似间接依赖漂移）`
+ *     例外：`src-tauri/Cargo.lock` 里**只有 workspace 自身包那一条的 version 行**变了
+ *     （发版推版本号的必然结果）→ 放行，证据 `  · <lock> 仅 workspace 自身包的 version 行变化（发版）`
  *   `scripts/deps-allowlist.txt` 命中（manifest+name+version **全等**）→ 放行并回显日期与理由
  *
  * 退出码：
@@ -608,6 +610,85 @@ function compareManifest(manifest, before, after, allowlist) {
 }
 
 /**
+ * 从 Cargo.toml 文本里取 `[package]` 段的 name。
+ *
+ * 只读第一处 `[package]`（workspace 根的表头），切到下一个行首 `[` 为止。
+ * 取不到一律返回空串 —— 调用方据此放弃豁免，退回严格判定（fail closed）。
+ *
+ * @param {string} text Cargo.toml 全文
+ * @returns {string} 包名；取不到返回 ''
+ */
+function cargoPackageName(text) {
+  const idx = text.search(/^\[package\]\s*$/m);
+  if (idx === -1) return '';
+  const rest = text.slice(idx).replace(/^\[package\]\s*$/m, '');
+  const end = rest.search(/^\[/m);
+  const section = end === -1 ? rest : rest.slice(0, end);
+  const m = /^\s*name\s*=\s*"([^"]+)"/m.exec(section);
+  return m === null ? '' : m[1];
+}
+
+/**
+ * 判断 Cargo.lock 的差异是否「只有 workspace 自身包那一条的 version 行」。
+ *
+ * 为什么需要这条：发版要把 `[package] version` 从 2.8.1 推到 2.8.2，Cargo.lock
+ * 里同名条目的 version 必然跟着变，而依赖区段一个字节没动 → 旧判定会把它算成
+ * 「锁文件漂移」，每次发版都红一次。这类 FAIL 是误报，不是要拦的东西。
+ *
+ * 判据刻意卡到最窄（宁可漏放，不可错放）：
+ *   ① 包数、包顺序、每个 `name` 必须一致；
+ *   ② 非自身包的块要求**逐字节相同**（手改任何间接依赖版本 → 不等 → 不豁免）；
+ *   ③ 自身包的块只允许 `version = "…"` 这一行不同（`stripVersion` 后必须相同）；
+ *   ④ 必须真的见到自身包且它有变化（`ownSeen`），否则返回 false。
+ *
+ * 因此「改 version 的同时顺手偷换一个间接依赖」仍会被判 FAIL —— 条件 ② 会失败。
+ *
+ * @param {string} base 基线 ref
+ * @param {string} lockPath 锁文件相对路径
+ * @returns {boolean} 是否属于「仅自身包版本号变化」
+ */
+function isOwnVersionOnlyLockChange(base, lockPath) {
+  const ownName = cargoPackageName(readWorking('src-tauri/Cargo.toml'));
+  if (ownName === '') return false;
+
+  const before = readBaseline(base, lockPath);
+  const after = readWorking(lockPath);
+  if (before === '' || after === '') return false;
+
+  const split = (text) => {
+    const parts = text.split(/^\[\[package\]\]\s*$/m);
+    return { head: parts[0], blocks: parts.slice(1) };
+  };
+  const a = split(before);
+  const b = split(after);
+
+  // 头部（`version = 4` 与注释）与包数量都不许变
+  if (a.head !== b.head) return false;
+  if (a.blocks.length !== b.blocks.length) return false;
+
+  const nameOf = (raw) => {
+    const m = /^name = "([^"]+)"\s*$/m.exec(raw);
+    return m === null ? null : m[1];
+  };
+  const stripVersion = (raw) => raw.replace(/^version = "[^"]*"\s*$/m, 'version = "<own>"');
+
+  let ownSeen = false;
+  for (let i = 0; i < a.blocks.length; i += 1) {
+    const rawA = a.blocks[i];
+    const rawB = b.blocks[i];
+    if (nameOf(rawA) !== nameOf(rawB)) return false;
+    if (nameOf(rawA) === ownName) {
+      if (rawA === rawB) continue;
+      if (stripVersion(rawA) !== stripVersion(rawB)) return false;
+      ownSeen = true;
+      continue;
+    }
+    if (rawA !== rawB) return false;
+  }
+  return ownSeen;
+}
+
+/**
  * 入口。
  * @returns {void}
  */
@@ -708,15 +789,25 @@ function main() {
   }
 
   // 5. 锁文件变化但清单没有依赖级增删改 = 间接依赖漂移（白名单**不豁免**这一条）
+  //    唯一例外：发版时 `[package] version` 变化会让 Cargo.lock 里同名条目跟着变。
+  //    判据见 isOwnVersionOnlyLockChange()：只允许自身包那一条的 version 行不同，
+  //    其余任何字节差异照旧 FAIL（手改间接依赖版本抓得住）。
   for (const lock of LOCKFILES) {
     if (!changed.has(lock.path)) continue;
     const events = eventsByManifest.get(lock.manifest) ?? 0;
-    if (events === 0) {
+    if (events > 0) continue;
+
+    if (lock.path === 'src-tauri/Cargo.lock' && isOwnVersionOnlyLockChange(base, lock.path)) {
       evidence.push(
-        `  ! ${lock.path} 变化但 ${lock.manifest} 依赖无实质变化（疑似间接依赖漂移）`,
+        `  · ${lock.path} 仅 workspace 自身包的 version 行变化（发版），不算间接依赖漂移`,
       );
-      fails += 1;
+      continue;
     }
+
+    evidence.push(
+      `  ! ${lock.path} 变化但 ${lock.manifest} 依赖无实质变化（疑似间接依赖漂移）`,
+    );
+    fails += 1;
   }
 
   for (const line of evidence) console.log(line);
