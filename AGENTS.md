@@ -5,10 +5,17 @@ Windows 桌面字体管理器（预览 / 整理 / 启停 / 安装字体），GPL
 
 ## 命令
 
-### 构建环境（本机实测 2026-11-26）
+### 构建环境（本机实测 2026-11-27）
 
 - 系统 PATH 里的 Node 为 v22.22.2；`engines` 声明 ≥24（CI runner 用 Node 24）。G1/G3/G6/G7 在 Node 22 下实测全绿。
-- **pnpm 与 cargo 不在 PATH**：均为便携工具链。跑带 `pnpm` / `cargo` 的命令前先 `source <共享工具链目录>/env.sh`（该目录是两项目共用资产，**禁止搬动/修改**）；它把 `env/cargo/bin`、`env/bin`、MSVC `bin/Hostx64/x64` 前置进 PATH，并设 `INCLUDE` / `LIB`。
+- **pnpm 与 cargo 不在 PATH**：均为便携工具链，跑命令前先 `source` 引导脚本（两项目共用，**只读引用**：不许 `rustup update` / `cargo install` / `npm -g install`，不许往 `env/` 里装东西）。
+
+  ```bash
+  source "E:/Users/87557/文档/wordbuddy/Manager 项目/toolchain/env.sh"
+  ```
+
+  实测可用（2026-11-27 新落点）：`cargo 1.99.1` / `rustc 1.99.1` / `pnpm 10.33.0`（版本由 `package.json` 的 `packageManager` 决定）/ `cl 19.44.35229` / `link`（link-shim 里的 lld）。脚本把 `env/cargo/bin`、`env/bin`、`env/link-shim`、MSVC `bin/Hostx64/x64` 前置进 PATH，并设 `INCLUDE` / `LIB` 指向 `vs2022` 的 MSVC 头库 + `env/xwin/splat` 摊开的 Windows SDK 10.0.26100（**库目录名是 `x86_64`，不是 `x64`**）。
+- 该目录原先在 `软件\fillsFontManager\Fonts工程文件`，2026-11-27 随旧工程目录被删进回收站（`env.sh` 一并丢失，现为照本节记录重建）；数据目录已恢复到 `Manager 项目\toolchain`，约 7.5 GB。**从回收站或别处拷这套目录必须 `robocopy /E /XJ`** —— `env/xwin/splat` 里有 junction，不加 `/XJ` 会把 0.60 GB 抄成 22–24 GB（踩过）。
 
 ### 一次性准备
 
