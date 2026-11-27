@@ -29,7 +29,7 @@ pnpm install --frozen-lockfile   # 首次必需：未装依赖时前端单测会
 **完成任务前必须逐条跑过并把原始输出贴进任务卡/PR，转述「全绿」不算证据；跑不通自己修。**
 `执行时机`：`本地必跑` = 每次收工前自己跑；`发版前` = 打包前置动作；`CI` = 公库 GitHub Actions 已接线；`本地仅` = 公库无对应 job，只在本地执行。
 
-| # | 命令 | 预期结果（拦什么） | 执行时机 | 最后实测（2026-11-26 本机） |
+| # | 命令 | 预期结果（拦什么） | 执行时机 | 最后实测（2026-11-27 本机） |
 |---|------|------------------|---------|---------------------------|
 | G1 | `pnpm i18n:check`（=`node check-locales.mjs`） | `OK`，9 个语言包以 `en.json` 为基准、其余 8 个 `complete` | 本地必跑 | `OK`；8 个全 100%。各语言键数因复数类别而不同（de 1351 / es 1368 / fr 1368 / pt-BR 1368 / ru 1385 / ja·zh-CN·zh-TW 1334），以脚本输出为准 |
 | G2 | `pnpm build`（=`tsc && vite build`） | 类型错 + 构建错；必须看到 `✓ built in …`（2.4.3「发出去还是旧前端」事故的防线） | 本地必跑 · 发版前 · CI | `✓ built in 7.48s`，EXIT 0 |
@@ -39,8 +39,8 @@ pnpm install --frozen-lockfile   # 首次必需：未装依赖时前端单测会
 | G6 | `node tools/check-silent-paths.mjs src-tauri/windows/installer.nsi` | `FAIL 0`（安装器 `/S` 静默路径阻塞，手册 M2 同类） | 本地必跑 · CI | `FAIL 0 · WARN 2 · PASS`，EXIT 0 |
 | G7 | `node tools/route-c.mjs --assert-on` | 输出 `on`，EXIT 0（路线 C 开关必须开） | 本地必跑 · CI | `on`，EXIT 0 |
 | M1 | `bash scripts/check-scope.sh <任务卡.md>` | `通过`+EXIT 0；出现范围外文件 → `越界文件清单`+EXIT 1（整体打回） | 本地仅（每个任务收工前） | 正向 EXIT 0；反向故意写窄范围 → EXIT 1 并列出越界文件 |
-| M10 | `wc -l AGENTS.md` | < 150 行 | 本地仅 · 本地巡检 | 74 行 |
-| M11 | `bash scripts/check-doc-freshness.sh` | `无失效引用`+EXIT 0（规则/文档不得引用已删文件） | 本地仅 · 本地巡检 | 85 条路径引用、0 失效，EXIT 0（新增 `rules/github-upload.md` 后由 60 升至 85） |
+| M10 | `wc -l AGENTS.md` | < 150 行 | 本地仅 · 本地巡检 | 81 行 |
+| M11 | `bash scripts/check-doc-freshness.sh` | `无失效引用`+EXIT 0（规则/文档不得引用已删文件） | 本地仅 · 本地巡检 | 87 条路径引用、0 失效，EXIT 0 |
 | M15 | `bash scripts/triage.sh --base HEAD --card <任务卡.md>` | 一行判级结论（可直接贴进任务卡「通道」）：`判级：fast（未命中 S1–S12；diff N 文件/M 行…）` 或 `判级：slow（命中 S12 …；S7 …）`。EXIT **0=fast / 1=slow / 2=用法错**（2 绝不静默放行）。改规则或脚本后先跑 `bash scripts/triage-selftest.sh` | 本地必跑（**写任务卡之前**） | 对本卡：slow（S12 治理文件 + S7 规模；S6/S9 命中在自测夹具，见卡内「判级留痕」）；selftest 截至 2026-11-26 实测 `PASS 35 / FAIL 0`，EXIT 0 |
 | spec | `bash scripts/check-spec.sh --spec <spec.md>` | slow lane ① 门禁（手册里无 M 编号，属人批准点）：9 字段非空 + 过期时间 ≥ 今天 + 人签非占位 + 承重墙对账；全过 `通过`+EXIT 0，任一失败逐条 `✗`+EXIT 1，用法错 EXIT 2 | 本地必跑（slow lane ① 收工前） | 四态实测 1/1/0/1；`.spec/governance-phase2/spec.md` 因「人签=____」判红 —— **设计意图，等人签** |
 | M6 | `node scripts/check-deps.mjs --base HEAD` | `PASS`；新增/升级依赖、锁文件漂移 → `FAIL n` 并点名包名（白名单 `scripts/deps-allowlist.txt`，手册 M6） | 本地必跑 · CI（`m6-deps`） | 主仓空跑 `PASS`/EXIT 0；selftest 全绿（用例数以脚本输出为准；C2 新增 `axios` → `FAIL 1`，C7 仅锁文件变化 → `FAIL 1`） |
