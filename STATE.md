@@ -1,7 +1,7 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-27（发版 v2.8.2 · 含 M6 发版误报修复）
+> 最后更新：2026-11-27（v2.8.2 已发布 · 待人工验收签字）
 
 ## 目标（本次会话）
 
@@ -29,8 +29,14 @@
 | G3 `pnpm test` | ✅ | `tests 529 / pass 528 / fail 0 / skipped 1`（2219ms） |
 | `check-spec.sh` | ✅ | 9/9 字段、人签 `IIEOzo 2026-11-27`、承重墙 0、EXIT 0 |
 | M1 `check-scope.sh` | ✅ | `通过：11 个改动文件全部在写入范围内` |
-| M15 `triage.sh` | ✅ | `slow（S4 依赖 src-tauri/Cargo.lock；10 文件/304 行）` |
+| M15 `triage.sh` | ✅ | `slow（S4 依赖 src-tauri/Cargo.lock；S7 规模）`；提交规模实测 13 文件/530 行 |
 | S12 双人批准 | — 不适用 | 本卡未改任何治理文件（`AGENTS.md` 一行未动） |
+| 私有仓 / 公开仓推送 | ✅ | private `2094a2a`+`f5f488f`；origin `9e40ad1`（6 文件 +21/-7，黑名单 grep 无命中） |
+| tag `v2.8.2` | ✅ | 两仓均已推；指向公开侧 `9e40ad1` |
+| `Release (Windows)` | ✅ success | 版本校验 / 前端构建 / Rust 单测 / NSIS+MSI / 发布 全 ok；签名 `skipped`（未配 SIGNPATH_TOKEN，预期） |
+| `CI (Windows)` / 私有仓 `Agent Gates` | ✅ success | 后者是 M6 修复在真实 CI 上的直接验证 |
+| Release 资产 | ✅ 5 个 | setup.exe 9.38 MiB / .msi 9.47 MiB / node-runtime.zip / python-runtime.zip / runtime-meta.json |
+| 人工验收签字 | ⏳ | `docs/agents/cards/2026-11-27-release-2-8-2.md` §6 待签 |
 
 **S4 命中的性质（避免被读成「偷加依赖」）**：`Cargo.lock` 的增删行只有 `fontmanager` 自身 `version` 那一行，依赖区段与 `Cargo.toml` 依赖表一个字节未动，**不涉及白名单**。
 
@@ -43,10 +49,9 @@
 
 ## 下一步（离开本会话前的交接）
 
-1. **提交私有仓** → 公开侧只挑源码与发版文件（`scripts/` 与治理文件按黑名单不进公开仓）→ 打 `v2.8.2` tag 推公开仓 → 盯 `release.yml`。
-2. **人工验收**：`docs/agents/cards/2026-11-27-release-2-8-2.md` §6 待签。
-3. **尾巴二（静默安装）根因仍未定**：`setup.exe /S` 退出 0 但零落盘；`/S /D=<目录>` 两次挂死到 150s 超时；手点图形向导能装。最可能是 `both` 模式的 `MULTIUSER_EXECUTIONLEVEL Highest` 在非交互环境等 UAC，未验证。**这台机器别再试静默安装。**
-4. **另案（照旧）**：① 位置地标（外部方案 5.4，中文族名取不出拼音首字母、排序键 `name` ≠ 显示名，约 1.5~2 人日）；② 存量 189 处吞错清理；③ M1 真实 PR 接线；④ 期 2 / 期 3 spec 仍待人签。
+1. **人工验收签字**：`docs/agents/cards/2026-11-27-release-2-8-2.md` §6 —— 推送、tag、release 均已完成，只剩这一步。
+2. **尾巴二（静默安装）根因仍未定**：`setup.exe /S` 退出 0 但零落盘；`/S /D=<目录>` 两次挂死到 150s 超时；手点图形向导能装。最可能是 `both` 模式的 `MULTIUSER_EXECUTIONLEVEL Highest` 在非交互环境等 UAC，未验证。**这台机器别再试静默安装。**
+3. **另案（照旧）**：① 位置地标（外部方案 5.4，中文族名取不出拼音首字母、排序键 `name` ≠ 显示名，约 1.5~2 人日）；② 存量 189 处吞错清理；③ M1 真实 PR 接线；④ 期 2 / 期 3 spec 仍待人签。
 
 ## 约束（本卡）
 

@@ -30,6 +30,8 @@
 
 **S4 命中的性质**：`Cargo.lock` 的增删行**只有 `fontmanager` 自身 `version` 那一行**，依赖区段与 `Cargo.toml` 依赖表一个字节未动，**不涉及白名单**。本卡不命中 S12（`AGENTS.md` 未改），故不需要双人批准——双人批准是 S12 专属条件。
 
+**发版结果**：私有仓 `2094a2a` + `f5f488f`；公开仓 `9e40ad1`（6 文件 +21/-7，黑名单 grep 无命中，与 `main` 逐字节一致）；tag `v2.8.2` 两仓均已推。`Release (Windows)` → **success**，`CI (Windows)` → **success**，私有仓 `Agent Gates` → **success**（`m6-deps` 通过，是本卡修复在真实 CI 上的直接验证）。Release 产出 5 个资产（`FontManager_2.8.2_x64-setup.exe` 9.38 MiB / `.msi` 9.47 MiB / `node-runtime.zip` / `python-runtime.zip` / `runtime-meta.json`），与 `v2.8.1` 同口径。签名步骤 `skipped`——未配 `SIGNPATH_TOKEN`，按设计自动跳过并退回「未签名 + SHA-256」，与上一版一致。
+
 ## 2026-11-27 · AGENTS.md 门禁表 G3 行实测数字对齐（67 文件 / 529 用例）
 
 **做了什么**
