@@ -81,3 +81,28 @@ git diff --name-only origin/main..public | grep -E '^(AGENTS\.md|DECISIONS\.md|S
 3. **公开仓 `main` 有「必须走 PR」的保护规则**：管理员直推会打印 `Bypassed rule violations for refs/heads/main`，推送仍成功，属预期。
 4. **切到 `public` 分支时治理文件会从工作区消失**（它们在 `main` 上跟踪、`public` 上没有）——不是丢失，`git switch main` 就回来。
 5. **`scripts/*-selftest.sh` 是 bash 脚本**，用 `bash` 跑；用 `node` 跑会 `ERR_UNKNOWN_FILE_EXTENSION`。
+6. **`~/.gitconfig` 里给 github.com 单独配过凭据助手**：曾有一条指向 `…\env\gh\bin\gh.exe`（该目录不存在）的 per-host helper，表现是 API 报 `401 Bad credentials`、git 报 `could not read Username`——**不是 token 坏了，是凭据链被指到空路径**。排查命令：
+   `git config --list --show-origin | grep -i credential`；修法：`git config --global --unset-all "credential.https://github.com.helper"`（回落系统默认 `manager`）。
+
+## 9. 凭据与权限最小化（每次用完就收口）
+
+**推荐形态：细粒度 PAT，而不是经典 PAT。** 经典 PAT 的 `repo` scope = **名下所有仓库的读写全权**（含其它私有仓），面太大。
+
+| 用途 | 需要的权限 | 何时加 |
+|---|---|---|
+| `git push` / `git clone` 两个仓 | 细粒度：Repository access 只选 `FontManager` + `FontManager-Private`，**Contents = Read and write** | 常驻 |
+| 触发/读取 `agent-gates.yml` 等流水线 | **Actions = Read and write** | 需要时临时加，用完删 |
+| 改 `.github/workflows/*` 本身 | **Workflows = Read and write** | 同上 |
+| gist | —— | **永远不需要**（踩过的坑：早期 token 带 `gist` 纯属多余） |
+
+**用完收口三件事**（缺一件都等于没关）：
+
+```bash
+# ① GitHub 上删掉本次用的 token（经典 PAT 直接 Delete；细粒度点 Delete）
+# ② 清本机凭据管理器里的残留
+printf 'protocol=https\nhost=github.com\n\n' | git credential reject
+# ③ 复查：应取不到密码（长度 0），说明本机已无凭据
+printf 'protocol=https\nhost=github.com\n\n' | git credential fill 2>/dev/null | sed -n 's/^password=//p' | wc -c
+```
+
+**判断「这个 scope 该不该留」的唯一标准**：如果过去 30 天没有一条命令用到它，就删。留着的每一个 scope 都是「这条 token 一旦泄漏，攻击者能做的事」。
