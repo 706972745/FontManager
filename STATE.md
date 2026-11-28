@@ -1,68 +1,55 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-28（T02 已提交 `94418db`、T03 已提交 `0ece5ad`、T04 本批提交 · **T05 未开工**）
+> 最后更新：2026-11-28 18:45（速览动画修复已发版 v2.8.4）
 
 ## 目标（本次会话）
 
-按任务卡 `docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md` 与主理人派单，修插件中心两个缺陷：
-① 同名插件重复上传撞三方冲突（T02，**已交付**）；② 插件信息/面板自身不自动更新（T03 面板新鲜度 + 自更新节奏、T04 发布工具链，**均已交付**）。
-T05（跨仓收口 + 发 1.4.7）不在本次范围。
+用户反馈「速览界面的展开动画和收起动画看起来不流畅」→ 诊断 → 修复 → 真机验收 → 发版。
+任务卡：`docs/agents/cards/2026-11-28-quickbar-anim-easing.md`（修复，fast）+ `2026-11-28-release-2-8-4.md`（发版，slow）。
 
 ## 现状（一句话）
 
-T02/T03/T04 三批全部提交、门禁全绿（前端 543 用例 / Rust 336 + 16 ignored）；**T05 需要的跨仓条件（`AGGREGATE_PAT` 或 ruleset 路径条件）仍未就绪**，1.4.7 尚未发布。
+动画三处修正已落地并通过用户真机验收，版本号升到 **2.8.4**，全门禁绿，准备推私有仓 + 公开仓 + 发 release。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| T02 上传链路 | ✅ 已提交 `94418db` | 见该 commit 与卡片 §7.1 |
-| T03 清单生成时间上屏 | ✅ 已提交 `0ece5ad` | `ago(manifestSeconds(generatedAt, fetchedAt))`；`Cache.generatedAt` 解析→落盘→上屏三处齐 |
-| T03 顺手修的秒/毫秒 bug | ✅ | `ago()` 吃秒而调用点传毫秒 → 恒「刚刚更新」；只改调用点，函数体未动 |
-| T03 陈旧提示 | ✅ | `STALE_HINT_MS = 30 分钟` + `updatedStaleHint` ×9 语言 |
-| T03 自更新节奏 | ✅ | `PANEL_CHECK_TTL_SECS = 6*3600`；`PANEL_UPDATE_BUSY` + `PanelUpdateGuard`；`useWorkshopPanelAutoUpdate` 首次 60s / 每小时 |
-| T03 Rust 契约 | ✅ 未动 | `PanelUpdateOutcome` 字段与 `#[tauri::command]` 签名一行未改（不碰 S5） |
-| T04 `tools/panel-meta.mjs` | ✅ | `buildMeta` 无「传 sha」口子；版本严格递增；`current` 缺失 fail closed |
-| T04 构建脚本 | ✅ | `--version` / `--meta-in` / 写 meta / 令牌自检（写盘前，命中即 exit 1） |
-| T04 三条自测 | ✅ | 1.4.6 失败 · 1.0.0 失败 · 1.4.7 成功（`meta.sha256 == sha256sum` = `cf377550…ef7a`，177041 字节） |
-| G1 `pnpm i18n:check` | ✅ | `OK` |
-| G2 `pnpm build` | ✅ | `✓ built in 6.24s` |
-| G3 `pnpm test` | ✅ | `tests 548 / pass 547 / fail 0 / skipped 1`（R6 +2） |
-| G4 `cargo check --locked --all-targets` | ✅ | `Finished dev profile [unoptimized + debuginfo] target(s) in 5.42s` |
-| G5 `cargo test --lib` | ✅ | `338 passed; 0 failed; 16 ignored`（336 → 338 = R2 的两条锁测试） |
-| G6 `check-silent-paths` | ✅ | `FAIL 0 · WARN 2 · PASS`（存量） |
-| G7 `route-c --assert-on` | ✅ | `on` |
-| M1 `check-scope` | ✅ | T03 `通过：9 个改动文件` / T04 `通过：3 个改动文件`，均 EXIT 0 |
-| M2 `check-deps` | ✅ | `PASS`（无依赖变化） |
-| M3 `check-silent-errors` | ✅ | `PASS` |
-| M15 `triage` | ✅ | T03 `slow（S3 跨边界 + S7 9 文件/790 行）`；T04 `fast（3 文件/329 行）` |
-| `check-doc-freshness` | ✅ | 90 条路径引用，无失效 |
-| `apply-upload.yml` 抽出 | ✅ 仓库外 | `spaces/2026_11_28_11-55-21/apply-upload.yml`，262 行 / 13845 字节，PyYAML 通过，**未进本仓** |
-| T05（AGGREGATE_PAT / ruleset / 发 1.4.7） | ⛔ 未开工 | 需维护者授权与跨仓操作 |
-| 返修批 R1–R4（QA 对抗回归后） | ✅ 已修 | R1 连点双发 → `createUploadGate()`；R2 互斥补两条锁测试（336→338）；R3 加 `HIGHEST_PUBLISHED=1.4.6` 硬下限；R4 可见时 5 分钟兜底刷新 |
-| 返修 R6（QA 第二轮） | ✅ 已修 | 兜底刷新按失败时刻退避 15 分钟（`refreshBackoff.ts`），不再被一次断网永久打死 |
-| 面板 1.4.7 发布前构建 | ✅ 产物就绪 | `177231` 字节 / `e0221630…2326e`，`sha256sum` 与 meta 逐字相同，令牌零命中；产物在仓库外 `软件迭代/_tmp/workshop-panel-out/`，**未上传** |
+| 曲线换 `cubic-bezier(0.4,0,0.2,1)` | ✅ | `lib/quickbarAnim.ts` 的 `standardEase`；与 `tokens.css` 的 `--ease-std` 逐位对账单测 |
+| 时长 200 → 280ms | ✅ | `QUICKBAR_ANIM_MS`（搬到 lib 后 hook 与单测共用同一份） |
+| LEAD 由「压缩」改「相位延迟」 | ✅ | `leadNormalized` 实现 `(t(D+L)-L)/D`，7 条旧断言原样通过 |
+| 帧位移护栏（变异验证） | ✅ | 改 `QUICKBAR_ANIM_MS` → 200 时 `not ok 9 ... 216.3px` 变红（修前是假护栏） |
+| 实测收益（Δ=980/60fps） | ✅ | 窗口 225.2→153.7、内容 264.4→155.4；首帧 225→8.2；空档 523.8→76 |
+| 用户真机验收 | ✅ | 2026-11-28 18:38「我测试没什么问题」 |
+| G1 / G2 / G3 | ✅ | `OK` / `✓ built in 6.39s` / `tests 554 / pass 553 / fail 0 / skipped 1` |
+| G4 / G5 | ✅ | `Finished dev profile in 34.18s` / `338 passed; 0 failed; 16 ignored` |
+| G6 / G7 | ✅ | `FAIL 0 · WARN 2` / `on` |
+| M1 / M2-M3 / M6 | ✅ | `通过：11 个改动文件` / `PASS` / `PASS`（锁文件命中发版豁免） |
+| M10 / M11 | ✅ | `AGENTS.md` 81 行 / 92 条路径引用无失效 |
+| M15 | ✅ | 修复卡 `fast（3 文件/496 行）`；发版卡 `slow（S3 + S4 + S7 11 文件/602 行）` |
+| spec `release-2-8-4` | ✅ | 9/9 字段、未过期、人签有效、承重墙 0 命中，EXIT 0 |
+| 两仓推送 / tag / release | ⏳ 进行中 | 见发版卡 §5 |
 
 ## 已做决策
 
-1. **T04 单独成批判级为 fast**（卡片 §7 预判 slow 是按「T03+T04 合并」估的 S3 五桶）。分批提交后 T04 只有 `tools/` + `tests/`，不命中 S3/S7 —— 这是纪律的收益，不是判级变松。
-2. **面板版本闸门「等于也拒」**：1.4.6 真发布过又回退，客户端只装「严格大于本机」（`workshop.rs` 的 `remote > local`），再发 1.4.6 会让那批机器**永远**收不到更新。下一次发布只能 ≥ 1.4.7。
-3. **旧缓存 `generatedAt` 缺失 → `null`**，界面回落 `fetchedAt`（向后兼容，不报错不白屏）；主程序那份 index 缓存**不扩 IPC 契约**（避 S5），所以从它恢复时 `generatedAt` 记为 `null`，等下一轮网络回来就有了。
-4. **令牌自检只扫 html/js/css**：字体/图片里的 `ghp_` 字节巧合会造成随机假红；公开 `GITHUB_CLIENT_ID`（`Ov23li…`）**不进**黑名单。
-5. **in-flight 互斥用 RAII guard**：`PanelUpdateGuard` 的 `Drop` 解锁，任何提前 `return`（TTL 命中 / 取元数据失败 / 装失败）都不会留下一个永远为 `true` 的锁把自动更新彻底卡死。
+1. **不做「只换曲线」**：实测只换曲线时内容轨 264 → 276（更差），峰值由时长决定，曲线只挪位置 → 曲线与时长必须成对。
+2. **不做「压缩内容」的 LEAD**：那正是顿的根因（前 45ms 静止 + 之后 155ms 冲完）。
+3. **常量搬到 `lib/quickbarAnim.ts`**：测试与 hook 吃同一份，护栏才咬得住（这是 QA 变异测试逼出来的）。
+4. **公开仓只带白名单文件**：本地 `main` 上的 workshop 方案 B（`src/workshop/*` 13000+ 行）尚未公开，不能整包 merge 进 `public`；公开侧 = `origin/main` + 本次 3 个源码/测试 + 5 个版本号 + README/CHANGELOG。
+5. **版本号用 2.8.4**：`v2.8.3` tag 与 release 已存在，不可复用。
 
-## 下一步（离开本会话前的交接）
+## 下一步（交接）
 
-1. **T05 的前置仍缺**：`AGGREGATE_PAT` 是否 admin 身份、ruleset 是否支持 file path 条件 —— 两者都只能在网页上确认（卡片 §8 第 1/2 条）。没有它，清单仍会卡在 `chore(index):` PR 上等人点。
-2. **发 1.4.7 的顺序不能反**：先 `gh release upload panel-fm.zip` 再传 `panel-fm-meta.json`（反了会被 `sync-panel-meta.yml` 的 sha 校验判红）；随后把仓库根 `panel-fm-meta.json` 更新成逐字节相同那份。
-3. **`apply-upload.yml` 落地**：文件已在仓库外备好（262 行），落进 `Manager-Workshop/.github/workflows/` 需要能绕 ruleset 的管理员 PAT —— 与上一条是同一个 secret。
+1. 两仓推送 + tag + release 的结论回填发版卡 §5。
+2. 真机复测放在 release 产物上（`FontManager_2.8.4_x64-setup.exe`），重点仍是「起步不再暴起」与底边两角圆角。
+3. 另开卡：`toolchain/env/bin/pnpm` shim 硬编码 node `22.22.2-6`（本机 `22.23.4-6`）→ `source env.sh && pnpm test` 失效，绕法用 corepack 路径。
+4. 另开卡（可选）：`QuickBar.tsx` 的 `frameStyle` bar 分支可能在 `setBar(null)` 时被 React 清掉行内 height（机制成立、需抓帧证实）。
 
-## 约束（本卡）
+## 约束
 
-- 不碰 `src/App.tsx`（LB-08）、`fontStore.ts`、`api.rs`、`installer.nsi`、`.github/workflows/*`、registry 仓
-- 禁止新增/升级依赖；禁止空 catch；不许为绿改既有断言（`tests/workshopFreshness.test.ts:104` 的 `ago()` 逐字断言仍在）
-- 面板产物不得含令牌；`GITHUB_CLIENT_ID` 不算令牌
+- 不碰 LB-01~LB-10 任何路径；不动 `tokens.css` / `springs.ts`（曲线副本放 lib 并用单测对账）
+- 不删任何守卫与兜底；不动 Rust 侧
+- 公开仓禁止出现 `AGENTS.md` / `docs/agents/` / `scripts/` / `.spec/` / `STATE.md` 等治理文件
 
 ## 上下文健康度
 
-T02/T03/T04 全部交付且全绿，未完成事务只有 **T05（跨仓 + 发布 1.4.7）**，且它卡在维护者侧的两个网页确认上。
-接手顺序：`AGENTS.md` → `STATE.md`（本文件）→ 任务卡 `docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md` §7.1 / §7.3（判级与门禁原始输出）。
+修复 + 发版两条线都在本轮闭环，无未完成事务；遗留两个可选卡（pnpm shim、frameStyle 抓帧）已在上面列明。

@@ -513,3 +513,17 @@ QA 报告 `docs/qa/phase1-acceptance-2026-11-26.md` 给「有条件通过」，5
 **涉及文件**：`AGENTS.md`、`.github/workflows/agent-gates.yml`、`scripts/canary/README.md`、`CHANGELOG-agent.md`
 
 **自检**：AGENTS.md <150 · M11 无失效引用 · canary-m1 三分支实测（正向 1 拦下预期文件 → job 绿；门禁放行 → GATE BROKEN；假红 → GATE BROKEN）· YAML 结构解析 PASS（3 job / cron / job 级 if）
+
+## 2026-11-28 · 速览展开/收起动画：曲线 / 时长 / LEAD 相位 + 发版 2.8.4
+
+**做了什么**
+
+- **诊断（不是猜）**：`animateHeight` 是 rAF 逐帧 + 每帧一次 `setSize` 的手写高度动画，三处结构性问题——① 纯缓出 `1-(1-t)^3` 在 t=0 处导数 3（第一帧吃掉 23% 行程），而仓库自己的原生形变（`window_morph.rs:29-32` 原文「起步那一帧就已经是最高速度，观感是猛地一冲」）与令牌 `--ease-std` 用的都是 `cubic-bezier(0.4,0,0.2,1)` —— 同一套设计语言跑两套曲线；② `ANIM_MS=200` 对 980px 行程太短（60fps 峰值 225 逻辑 px/帧）；③ LEAD 用「重映射」实现「延迟」变成「压缩」，内容被塞进 155ms（峰值 264 px/帧，比窗口轨高 17%），前 45ms 画面完全静止。
+- **修复**：曲线换 standard（`lib/quickbarAnim.ts` 新增 `standardEase`，牛顿+二分照 `window_morph.rs`；控制点常量导出，单测读 `tokens.css` 逐位对账）；`ANIM_MS` 200 → 280 并搬到 lib 的 `QUICKBAR_ANIM_MS`（hook 别名导入、单测直接吃）；LEAD 改相位延迟（`totalMs = D+L`，`leadNormalized` 实现 `(t(D+L)-L)/D`，**7 条旧断言一行未改**）。
+- **Q1/Q2 复核抓到的两个真问题**（都已修）：① 「帧位移护栏」首版把 280 抄在测试里，变异（改回 200）后 9 条全绿 = 假护栏；② 反证分支按 `totalMs=D+L` 建模，复刻不出旧实现的 264.4（实际算出 207.0），断言靠窗口轨侥幸过。
+- **发版 2.8.4**：五处版本号 + README 徽章两处 + CHANGELOG 段；公开仓只取 9 个白名单文件（本地 `main` 的 workshop 方案 B 不进公开仓）。
+
+**涉及文件**：`src/lib/quickbarAnim.ts`、`src/lib/useQuickbarDock.ts`、`tests/quickbarAnim.test.ts`、`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`CHANGELOG.md`、`README.md`、`STATE.md`、任务卡与 spec
+
+**自检**：G1 `OK` · G2 `✓ built in 6.39s` · G3 `554/553/0/1`（+6）· G4 `Finished 34.18s` · G5 `338 passed` · G6 `FAIL 0 · WARN 2` · G7 `on` · M1 11 文件在范围内 · M2/M3 `PASS` · M6 `PASS`（锁文件命中发版豁免）· M10 81 行 · M11 92 条路径无失效 · M15 修复卡 fast / 发版卡 slow（S3+S4+S7）· spec 9/9 通过
+
