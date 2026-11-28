@@ -715,6 +715,24 @@ $ stat -c %s /tmp/fm-meta/out/panel-fm.zip
 **跨仓文件已按派单抽到仓库外**：卡 §10 附录 A 的 `apply-upload.yml` 原文（第 620–881 行）→ `E:/Users/87557/文档/wordbuddy/spaces/2026_11_28_11-55-21/apply-upload.yml`，**未进本仓**。
 结构校验：`262 行 / 13845 字节`，首行 `name: Apply upload PR (rebuild plugin dir on current main)`；PyYAML `safe_load` 通过（`jobs: ['apply']`；`on:` 被 PyYAML 读成布尔 `True` 是 YAML 1.1 的已知口径，文件本身无问题）。
 
+#### T03+T04 补卡后的范围复核（**主证据：`--base 94418db`**）
+
+> `tests/workshopFreshness.test.ts` 属**卡内部不一致**（§5 的 T03 行早已列它，§0 漏同步），
+> 不是「放宽范围」：补 §0 是修一致性，且该文件已在 spec 的「受影响文件」清单里、人签覆盖得到（主理人 2026-11-28 裁定，见卡末「修订 2」）。
+
+```text
+$ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base 94418db
+[check-scope] 通过：13 个改动文件全部在写入范围内
+EXIT 0
+（13 = T03 的 9 个 + T04 的 6 个，去重后 13；逐条都落在 §0「写入范围」或「允许新增」里）
+
+$ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base HEAD
+[check-scope] 通过：1 个改动文件全部在写入范围内
+EXIT 0
+（`--base HEAD` 只能证明**工作区**不越界：T03 / T04 已分别提交为 0ece5ad / fa1cc0e，
+  证明整个改动集不越界的是上面那条 `--base 94418db`。）
+```
+
 ---
 
 ## 8. 风险与待确认项
@@ -752,7 +770,7 @@ $ stat -c %s /tmp/fm-meta/out/panel-fm.zip
 ---
 
 2026-11-28 修订：补入 3 个留痕文件（主理人裁定；初版漏列，导致 check-scope 误判越界）
-2026-11-28 修订：补入 tests/workshopFreshness.test.ts（T03 要在其中补 generatedAt 断言；§5 的 T03 行早已列它，§0 漏列）
+2026-11-28 修订 2：补入 tests/workshopFreshness.test.ts（卡 §5 T03 行已列、§0 漏同步；主理人裁定，非扩大范围）
 
 ---
 
