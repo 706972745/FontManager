@@ -2,6 +2,42 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-28 · 插件中心 T03（面板新鲜度 / 自更新节奏）+ T04（面板发布工具链）
+
+**做了什么（T03，`0ece5ad`）**
+
+- **「更新于」改用清单自身的生成时间**：`Cache` 增 `generatedAt`（解析 `parseWorkshopIndexStrict` 已返回的字段 → ms，落盘，缓存命中时一并上屏），标签改为 `ago(manifestSeconds(generatedAt, fetchedAt))`；`generatedAt` 超 30 分钟加一句「上游还没重算清单」（新增 i18n 键 ×9 语言）。
+- **顺手修掉一个真 bug**：`ago()` 吃的是**秒**（在线页老口径），而调用点一直传 `Date.now()` 的**毫秒** → `Math.max(0, 秒-毫秒)` 恒 0 → 界面**永远**写「刚刚更新」。这正是「数据 78 分钟旧、界面写刚刚」的放大器。修法只在调用点换单位，`ago()` 函数体一个字未动（`tests/workshopFreshness.test.ts:104` 的逐字断言仍在）。
+- **自更新节奏**：`PANEL_CHECK_TTL_SECS` 24h → 6h（并改掉与之打脸的「最多两天查一次」注释）；新增 `PANEL_UPDATE_BUSY: AtomicBool` + `PanelUpdateGuard`（`Drop` 解锁）做 in-flight 互斥，抢不到锁回 `checked:false` 且不写 `panelUpdateCheckedAt`；新增 `useWorkshopPanelAutoUpdate()`（首次 60s 避开 `src/App.tsx` 的 12s，之后每小时）挂在 `PanelHost`，`updated` 时广播 `workshop-panel-changed` + toast。命令签名与 DTO 一行未动。
+
+**做了什么（T04，本批）**
+
+- 新增 `tools/panel-meta.mjs`：`buildMeta({version, zipBytes, current})` 的签名里**没有「传 sha」的口子**，`sha256`/`size` 由字节现算；版本必须 `X.Y.Z` 且**严格大于** `current.version`（等于也拒：1.4.6 真发布过又回退，客户端只装「严格大于」，再发一次会让那批机器永远收不到更新）；`current` 缺失 fail closed。
+- `tools/build-workshop-panel.mjs`：`--version` / `--meta-in`，写 `<out>/panel-fm-meta.json`；**写盘前**先跑令牌自检（`ghp_|github_pat_|gho_|ghu_|ghs_` 命中即 `exit 1`，只扫 html/js/css，公开 client_id `Ov23li…` 不进黑名单）。
+- 新增 `tests/workshopPanelMeta.test.ts`（4 条）。卡 §10 附录 A 的 `apply-upload.yml` 抽到仓库外 `spaces/2026_11_28_11-55-21/apply-upload.yml`（262 行 / 13845 字节，PyYAML 通过），**未进本仓**。
+
+**涉及文件**
+
+```
+修改  src/workshop/App.tsx              （generatedAt 解析/落盘/上屏 + 陈旧提示 + 秒单位换算）
+修改  src/workshop/i18n.ts              （updatedStaleHint ×9 语言）
+修改  src/lib/useWorkshopPanel.ts       （useWorkshopPanelAutoUpdate）
+修改  src/components/PanelHost.tsx      （挂 hook）
+修改  src-tauri/src/workshop.rs         （6h TTL + PANEL_UPDATE_BUSY/PanelUpdateGuard）
+修改  tests/workshopFreshness.test.ts   （generatedAt 优先 / 陈旧提示 2 条断言）
+新增  tools/panel-meta.mjs              （buildMeta / compareVersions / sha256Hex / findToken / scanArtifacts）
+修改  tools/build-workshop-panel.mjs    （--version / --meta-in / 令牌自检 / 写 meta）
+新增  tests/workshopPanelMeta.test.ts   （4 条）
+新增  .spec/workshop-freshness/spec.md  （slow lane 前置，架构产出、人签已取）
+修改  CHANGELOG-agent.md / STATE.md / docs/agents/cards/…-refresh.md
+```
+
+**门禁实测**：`i18n:check` OK · `build` `✓ built in 6.24s` · `test` `543 / pass 542 / fail 0 / skip 1` · `cargo check --locked --all-targets` `Finished dev profile … in 36.45s` · `cargo test --lib` `336 passed; 0 failed; 16 ignored`（与基线一致）· `check-silent-paths` `FAIL 0 · WARN 2 · PASS` · `route-c on` · `check-deps PASS` · `check-silent-errors PASS` · `check-doc-freshness` 90 条引用无失效 · `check-scope` T03 9 文件 / T04 3 文件均 EXIT 0。
+
+**判级**：T03 = `slow（S3 跨边界 .spec + src-tauri/src + src/components；S7 9 文件/790 行）`（与卡片预判一致）；T04 = `fast（3 文件/329 行）` —— 与卡片 §7「T03+T04 合并判 slow」的预判不同，原因就是**分批提交**：单独看 T04 只有 `tools/` + `tests/` 两桶，不命中 S3/S7。
+
+**T04 三条亲跑自测**：`--version 1.4.6`（= 历史最大值）失败、`--version 1.0.0` 失败、`--version 1.4.7` 成功且 `meta.sha256 == sha256sum zip` 逐字相同（`cf377550…ef7a` / `177041` 字节）。产物只落在 `/tmp`，**未发布** —— 发布是 T05，且要先修 `AGGREGATE_PAT`。
+
 ## 2026-11-28 · 插件上传 T02：不再静默造冲突 PR + fork 落后可一键同步并续跑
 
 **做了什么**

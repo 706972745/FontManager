@@ -634,6 +634,87 @@ EXIT 0
 5. `src/components/PanelHost.tsx` 挂这个 hook（`PanelHost` 在 `src/App.tsx` 常驻，**LB-08 一行未动**）。
 6. `tests/workshopFreshness.test.ts` 补 2 条断言：`generatedAt` 优先于 `fetchedAt`（并禁止 `ago(fetchedAt, locale)` 这种写法回潮）、陈旧提示与 9 语言齐全。
 
+#### T04 面板发布工具链
+
+```text
+$ bash scripts/triage.sh --base HEAD --card docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md
+判级：fast（未命中 S1–S12；diff 3 文件/329 行；base=HEAD；rules=S-1.3）
+  - 注：S8=否（任务卡声明，未触发顶格重试）
+```
+
+**与 §7 预判（slow）不同**，原因是记账口径：§7 是按「T03+T04 合并」预估 S3 五桶的，
+而两批分开提交后，T04 单独只有 `tools/` + `tests/` 两个桶、329 行，**不命中 S3 也不命中 S7**。
+这正是「每批单独跑一次 triage」的收益，不是判级变松。
+
+**同一批的第二次测量（加上三个留痕文档后）—— 如实留痕，别拿第一次当结论**：
+
+```text
+$ bash scripts/triage.sh --base HEAD --card …（此时已含 CHANGELOG-agent.md / STATE.md / 本卡 §7.3）
+判级：slow（命中 S7 规模 6 文件/508 行；base=HEAD；rules=S-1.3）
+  - S7 规模 6 文件/508 行
+```
+
+⇒ 留痕文档本身把账面从 329 行推到 **508 行（超阈值 8 行）**。这是「记账」而非「风险」：
+代码改动仍是 3 个 `tools/`+`tests/` 文件、不碰运行时。若要严格 fast，只能把文档留痕单独成一批
+（本卡 §5 的合并纪律：T02/T03/T04 各自成批；文档跟着最后一批走是既定做法）。
+**两个数字都贴，取哪个以主理人口径为准。**
+
+```text
+$ pnpm i18n:check
+OK
+
+$ pnpm build
+✓ built in 6.24s
+
+$ pnpm test
+# tests 543
+# pass 542
+# fail 0
+# skipped 1
+
+$ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base HEAD
+[check-scope] 通过：3 个改动文件全部在写入范围内
+EXIT 0
+```
+
+**T04 三条亲跑自测**（`--meta-in` 指向一份 `version=1.4.6` 的基线 —— 1.4.6 是**真发布过又回退**的历史最大值，用它当闸门是最严的口径）：
+
+```text
+$ node tools/build-workshop-panel.mjs --version 1.4.6 --meta-in /tmp/fm-meta/current.json
+拒绝产出 v1.4.6：版本号必须严格大于线上现有版本（等于也不行，见 panel-meta.mjs 文件头）
+EXIT=1
+
+$ node tools/build-workshop-panel.mjs --version 1.0.0 --meta-in /tmp/fm-meta/current.json
+拒绝产出 v1.0.0：版本号必须严格大于线上现有版本（等于也不行，见 panel-meta.mjs 文件头）
+EXIT=1
+
+$ node tools/build-workshop-panel.mjs --version 1.4.7 --meta-in /tmp/fm-meta/current.json
+输出：/tmp/fm-meta/out/panel-fm.zip
+体积：177041 字节
+sha256：cf37755068f45452860bc244d563059266437f2aa149d030744b51ae4aa5ef7a
+meta：/tmp/fm-meta/out/panel-fm-meta.json
+  version=1.4.7  size=177041  sha256=cf37755068f45452860bc244d563059266437f2aa149d030744b51ae4aa5ef7a
+  版本闸门：必须 > 1.4.6（线上现有）
+EXIT=0
+
+$ sha256sum /tmp/fm-meta/out/panel-fm.zip
+cf37755068f45452860bc244d563059266437f2aa149d030744b51ae4aa5ef7a  panel-fm.zip   ← 与 meta 逐字相同
+$ stat -c %s /tmp/fm-meta/out/panel-fm.zip
+177041                                                                                 ← 与 meta.size 相同
+```
+
+> 产物落在 `/tmp/fm-meta/`（仓库外），本次**不发布** 1.4.7 —— 发布是 T05 的活，且要先修 `AGGREGATE_PAT`。
+> 这里只证明「工具链能拦住错版本、能算出正确 sha」，`177041` 这个数字只对本次构建的 dist 有效。
+
+**T04 关键改动**
+
+1. 新增 `tools/panel-meta.mjs`（纯函数，可被单测直接 import）：`buildMeta({version, zipBytes, current})` 的**函数签名里没有「传 sha 进来」的口子**，`sha256`/`size` 一律由字节现算；版本必须 `X.Y.Z` 且**严格大于** `current.version`（等于也拒 —— 1.4.6 那批机器永远收不到更新）；`current` 缺失一律 `no-current`（fail closed，不猜）。
+2. `tools/build-workshop-panel.mjs`：`--version` / `--meta-in`，构建后写 `<out>/panel-fm-meta.json`；**写盘之前**先跑令牌自检（`ghp_|github_pat_|gho_|ghu_|ghs_` 命中即 `exit 1`）；不带 `--version` 时仍只出 zip（老调用方不受影响）。
+3. 新增 `tests/workshopPanelMeta.test.ts`（4 条）：sha/size 与字节一一对应（并验证外部传 sha 被忽略）、版本非递增被拒（含 `1.4.6` 等于历史最大值）、令牌字样被拒且**不回显**令牌本身、黑名单不含公开 client_id（`Ov23li…`）。
+
+**跨仓文件已按派单抽到仓库外**：卡 §10 附录 A 的 `apply-upload.yml` 原文（第 620–881 行）→ `E:/Users/87557/文档/wordbuddy/spaces/2026_11_28_11-55-21/apply-upload.yml`，**未进本仓**。
+结构校验：`262 行 / 13845 字节`，首行 `name: Apply upload PR (rebuild plugin dir on current main)`；PyYAML `safe_load` 通过（`jobs: ['apply']`；`on:` 被 PyYAML 读成布尔 `True` 是 YAML 1.1 的已知口径，文件本身无问题）。
+
 ---
 
 ## 8. 风险与待确认项

@@ -12,14 +12,20 @@
  * 拆成共享 chunk，主程序与面板都会引用它们。把整个 dist/ 塞进 zip 会把主程序的
  * 产物也带进去 —— 面板就变成了半个主程序，独立更新的意义就没了。
  *
- * 用法：`node tools/build-workshop-panel.mjs`（构建前先跑 `npm run build`）
+ * 用法：`node tools/build-workshop-panel.mjs --version 1.4.7 --meta-in <现有 meta 的路径>`
+ * （构建前先跑 `npm run build`）
  * 输出目录可用环境变量覆盖：`WORKSHOP_PANEL_OUT`。
+ *
+ * 2026-11-28 起它同时负责**发布口径**（以前只打印 sha，meta 靠手抄 —— 实测漂了 4 个版本）：
+ * - `--version X.Y.Z`：要发布的版本；**缺省则只出 zip、不写 meta**（老调用方不受影响）；
+ * - `--meta-in <path>`：线上现有 meta（registry 仓根那份），版本闸门拿它比大小；
+ * - 产物里扫到 GitHub 令牌前缀 → `exit 1`（安全红线，判定逻辑在 `tools/panel-meta.mjs`）。
  */
-import { createHash } from "crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from "fs";
 import { deflateRawSync } from "zlib";
 import { dirname, join, relative, resolve } from "path";
 import { fileURLToPath } from "url";
+import { buildMeta, REASON_TEXT, scanArtifacts, sha256Hex } from "./panel-meta.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
@@ -149,6 +155,14 @@ function writeZip(entries) {
   return Buffer.concat([...chunks, centralBuf, end]);
 }
 
+// ── 参数 ──────────────────────────────────────────────────────────────
+function flag(name) {
+  const i = process.argv.indexOf(name);
+  return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : "";
+}
+const versionArg = flag("--version").trim();
+const metaInArg = flag("--meta-in").trim();
+
 // ── 主流程 ────────────────────────────────────────────────────────────
 if (!statSync(join(dist, "workshop.html"), { throwIfNoEntry: false })) {
   throw new Error("dist/workshop.html 不存在 —— 先跑 `npm run build`");
@@ -159,12 +173,60 @@ const entries = [
   ...assets.map((rel) => ({ name: rel, data: readFileSync(join(dist, rel)) })),
 ];
 const zip = writeZip(entries);
+
+/**
+ * 安全红线：面板产物里**不许出现任何令牌**。
+ *
+ * 面板是公开下载的 release 资产 —— 令牌一旦被打进 chunk，等于全世界都拿到了。
+ * 只扫文本产物（html/js/css）：字体、图片里出现 `ghp_` 这种字节序列纯属巧合，
+ * 连二进制一起扫会变成随机假红。内置的 `GITHUB_CLIENT_ID`（`Ov23li…`）是**公开
+ * client_id**，不在黑名单里 —— 加进去就是每次构建都假红。
+ */
+const leaked = scanArtifacts(
+  entries
+    .filter((e) => /\.(?:html|js|css)$/.test(e.name))
+    .map((e) => ({ name: e.name, text: e.data.toString("utf8") })),
+);
+if (leaked) {
+  console.error(`安全红线：${leaked.name} 里出现 ${leaked.prefix} 开头的字符串（疑似 GitHub 令牌）`);
+  console.error("拒绝产出：这个 zip 会被公开下载，令牌绝不能进产物。");
+  process.exit(1);
+}
+
 mkdirSync(outDir, { recursive: true });
 writeFileSync(outZip, zip);
 
-const sha = createHash("sha256").update(zip).digest("hex");
+const sha = sha256Hex(zip);
 console.log(`输出：${outZip}`);
 console.log(`体积：${zip.length} 字节`);
 console.log(`sha256：${sha}`);
 console.log("内部结构：");
 for (const e of entries) console.log(`  ${e.name}（${e.data.length} 字节）`);
+
+// ── meta：有 --version 才写，sha256/size 由**刚写出的字节**现算 ──────────
+if (!versionArg) {
+  console.log("未传 --version：只出 zip，不写 panel-fm-meta.json（正式发布请带上 --version）。");
+} else {
+  let current = null;
+  if (metaInArg) {
+    try {
+      current = JSON.parse(readFileSync(resolve(metaInArg), "utf8"));
+    } catch (err) {
+      // 读不到基线 = 无法判定「是否递增」→ fail closed，绝不猜一个版本号发出去
+      console.error(`拒绝产出：读不了 --meta-in 指定的现有 meta（${metaInArg}）：${err.message}`);
+      process.exit(1);
+    }
+  }
+  const built = buildMeta({ version: versionArg, zipBytes: zip, current });
+  if (!built.ok) {
+    console.error(`拒绝产出 v${versionArg}：${REASON_TEXT[built.reason] ?? built.reason}`);
+    process.exit(1);
+  }
+  const metaPath = join(outDir, "panel-fm-meta.json");
+  writeFileSync(metaPath, JSON.stringify(built.meta, null, 2) + "\n");
+  console.log(`meta：${metaPath}`);
+  console.log(
+    `  version=${built.meta.version}  size=${built.meta.size}  sha256=${built.meta.sha256}`,
+  );
+  console.log(`  版本闸门：必须 > ${current.version}（线上现有）`);
+}
