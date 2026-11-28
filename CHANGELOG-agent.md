@@ -527,3 +527,18 @@ QA 报告 `docs/qa/phase1-acceptance-2026-11-26.md` 给「有条件通过」，5
 
 **自检**：G1 `OK` · G2 `✓ built in 6.39s` · G3 `554/553/0/1`（+6）· G4 `Finished 34.18s` · G5 `338 passed` · G6 `FAIL 0 · WARN 2` · G7 `on` · M1 11 文件在范围内 · M2/M3 `PASS` · M6 `PASS`（锁文件命中发版豁免）· M10 81 行 · M11 92 条路径无失效 · M15 修复卡 fast / 发版卡 slow（S3+S4+S7）· spec 9/9 通过
 
+## 2026-11-28 · 速览展开「起步跳一截」：起表时刻改第一帧 + 发版 2.8.5
+
+**做了什么**
+
+- **用户复测 2.8.4 后仍报「还是会卡一下」**，经逐段确认卡点在**展开起步**（不是收起到 34px 的换脸、也不是 1 秒停留）：`animateHeight` 用**调用时刻**起表，而第一帧 rAF 前还有 `await win.scaleFactor()`（IPC）与 `setContentHeight(满高)`（React 提交，把面板 + 虚拟列表挂进 12/34px 窗口），首帧晚到 30~50ms ⇒ 第一眼进度已 t≈0.12、`standardEase(0.12)≈3%` ⇒ 约 29px 位移，观感「按下去 → 停一下 → 已经冒出一截」。
+- **修复**：`let start = 0` + 在首个 rAF 回调用**时间戳参数**起表（同一时基，不用回调里再取 `performance.now()`，否则会把调度延迟算进首帧）；`t = (ts - start)/totalMs`。首帧进度恒为 0，总时长 325ms / 曲线 / 落点一律不变，代价 1 帧（~16ms）。守卫、兜底、减少动效的 0ms 分支逐字未动。
+- **发版 2.8.5**：五处版本号 + README 徽章两处 + CHANGELOG 段；公开仓只取 7 个白名单文件（比 2.8.4 少 `quickbarAnim.ts` 与测试——那两个文件本轮未变）。
+
+**涉及文件**：`src/lib/useQuickbarDock.ts`、`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`CHANGELOG.md`、`README.md`、`STATE.md`、任务卡 `2026-11-28-quickbar-expand-start` / `2026-11-28-release-2-8-5`、spec `release-2-8-5`
+
+**自检**：G1 `OK` · G2 `✓ built in 6.82s` · G3 `554/553/0/1`（条数与 2.8.4 一致，本卡不加用例）· G4 `Finished 16.84s` · G5 `338 passed / 0 failed / 16 ignored` · G6 `FAIL 0 · WARN 2` · G7 `on` · M1 8 文件在范围内 · M2/M3 `PASS` · M6 `PASS` · M10 81 行 · M11 92 条无失效 · M15 `slow`（S4 = Cargo.lock 版本行，spec 门禁过，未命中 S12 无需双人批）· spec 9/9 通过 · Release run `46140287027` success，5 资产 HTTP 200
+
+**踩到的坑（留给下一次）**：`check-scope.sh` 只认 `- 允许新增：` 这个字段名，写成「允许新增/修改：」会被判越界（M1 红）；多条目用 ASCII 逗号分隔（`、` 不会被拆开）。
+
+
