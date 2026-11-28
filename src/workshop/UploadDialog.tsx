@@ -139,7 +139,8 @@ export function UploadDialog({
 
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const [agreed, setAgreed] = useState(false);
+  // 2026-11-28 用户要求：上传不再要求勾选「我已阅读并同意」—— 规则仍然列在
+  // 上方供查看，但不再当作提交闸门。原来的 `agreed` state 已删掉。
 
   const [phase, setPhase] = useState<UploadPhase | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -185,20 +186,6 @@ export function UploadDialog({
     onChanged();
   }, [subs, onChanged]);
   /**
-   * 待确认的下架请求。
-   *
-   * 这里**不能**用 `window.confirm`：Tauri 会把它转发成 `plugin:dialog|confirm`，
-   * 而插件中心是独立窗口，capability 只覆盖 main / splash / setup，没有 dialog 权限，
-   * 结果就是面板直接白屏报 `Command plugin:dialog|confirm not allowed by ACL`，
-   * 下架按钮点了没反应。用自己的弹窗既避开 ACL，也和面板其它弹层样式一致。
-   */
-  const [askRemove, setAskRemove] = useState<{
-    id: string;
-    dir: string;
-    name: string;
-    allowAny: boolean;
-  } | null>(null);
-  /**
    * 当前账号是不是仓库维护者。
    *
    * 非维护者只能下架**自己署名的**目录（目录名后缀 = 登录名）；维护者才能删别人的。
@@ -227,7 +214,7 @@ export function UploadDialog({
   }, [token]);
 
   /**
-   * Esc 关闭（按层级退：下架确认 → 顶部提示条 → 整个弹窗）。
+   * Esc 关闭（按层级退：顶部提示条 → 整个弹窗）。
    *
    * 弹窗只能点遮罩或右上角 ×，键盘用户没路可走；而遮罩点击在「上传进行中」
    * 是被忽略的，什么都不发生更容易让人以为卡死了。
@@ -236,10 +223,6 @@ export function UploadDialog({
     const onKey = (e: KeyboardEvent) => {
       // 上传进行中不许中途退出：此时关掉面板，人只会以为请求丢了
       if (e.key !== "Escape" || phase !== null) return;
-      if (askRemove) {
-        setAskRemove(null);
-        return;
-      }
       if (banner) {
         setBanner(null);
         return;
@@ -248,7 +231,7 @@ export function UploadDialog({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [askRemove, banner, onClose, phase]);
+  }, [banner, onClose, phase]);
 
   /**
    * 「我上传的插件」= 目录名后半段等于**当前登录名**的社区件。
@@ -684,7 +667,7 @@ export function UploadDialog({
       return;
     }
     setAccountError(null);
-    if (!agreed || !ready) return;
+    if (!ready) return;
     setError(null);
     setBanner(null);
     setPhase("fork");
@@ -746,7 +729,7 @@ export function UploadDialog({
       setPhase(null);
       setProgress(null);
     }
-  }, [agreed, author, login, pending, ready, t, token]);
+  }, [author, login, pending, ready, t, token]);
 
   const phaseText = useMemo(() => {
     if (phase === "fork") return t("uploadPhaseFork");
@@ -1028,14 +1011,12 @@ export function UploadDialog({
                     ) : (
                       <button
                         className="ws-linkbtn"
-                        onClick={() =>
-                          setAskRemove({
-                            id: e.id,
-                            dir,
-                            name: e.name,
-                            allowAny: ownerOf(dir) !== login,
-                          })
-                        }
+                        onClick={() => {
+                          // 2026-11-28 用户要求：插件中心里的下架不再弹二次确认，点了就执行。
+                          // 真正能拦住误删的是权限闸门（非维护者只能删自己署名的目录，
+                          // 服务端还有归属校验），不是界面上多点一次。
+                          void removeOne(e.id, dir, e.name, ownerOf(dir) !== login);
+                        }}
                         disabled={deleting !== null}
                       >
                         {deleting === dir ? t("uploadDeleting") : t("uploadDelete")}
@@ -1314,10 +1295,8 @@ export function UploadDialog({
               <li>{t("uploadRule4")}</li>
               <li>{t("uploadRule5")}</li>
             </ul>
-            <label className="ws-up-agree">
-              <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-              <span>{t("uploadAgree")}</span>
-            </label>
+            {/* 2026-11-28 用户要求：不再要求勾选「我已阅读并同意」，规则只作说明。
+                提交闸门只剩「选好目录 + 已连账号」，误传由 PR 审核与权限校验兜底。 */}
             {/* 匿名代传 2026-11-19 起取消：上传一律按登录名署名，
                 这样「谁传的」在 GitHub 上就是可追溯的（PR 作者 = 目录名后缀）。 */}
           </section>
@@ -1333,71 +1312,21 @@ export function UploadDialog({
             </span>
           ) : (
             <span className="ws-up-phase ws-up-footnote">
-              {/* 按钮为什么是灰的，得说出来 —— 以前只有禁用，用户点不动却不知道缺什么 */}
-              {pending.length > 0 && !agreed
-                ? t("uploadNeedAgree")
-                : pending.length > 0
-                  ? t("uploadPendingMerge")
-                  : ""}
+              {/* 按钮为什么是灰的，得说出来 —— 以前只有禁用，用户点不动却不知道缺什么。
+                  「同意规则」那一档已取消（2026-11-28），只剩「还没选目录」与说明。 */}
+              {pending.length > 0 ? t("uploadPendingMerge") : ""}
             </span>
           )}
           <button
             className="ws-cta ws-up-submit"
             onClick={() => (pending.length === 0 ? onClose() : void submit())}
-            disabled={busy || (pending.length > 0 && (!token || !login || !agreed || !ready))}
+            disabled={busy || (pending.length > 0 && (!token || !login || !ready))}
             // 全部提交完就把主按钮换成「关闭」：这时候还写「上传 0 个插件」既没意义也点不动
           >
             {pending.length === 0 ? t("uploadClose") : t("uploadSubmit", { count: pending.length })}
           </button>
         </div>
       </motion.div>
-
-      {/* 下架确认：用自己的弹窗（见 askRemove 的注释，window.confirm 会被 ACL 拦） */}
-      {askRemove && (
-        <div
-          className="ws-upok-mask"
-          onClick={() => deleting === null && setAskRemove(null)}
-        >
-          <motion.div
-            className="ws-upok"
-            role="alertdialog"
-            aria-modal="true"
-            aria-label={t("uploadDelete")}
-            initial={{ opacity: 0, y: 18, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={springSoft}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <span className="ws-upok-icon ws-upok-icon-warn">
-              <AlertTriangle size={20} strokeWidth={2} />
-            </span>
-            <h2 className="ws-upok-title">{t("uploadDelete")}</h2>
-            <p className="ws-upok-body">
-              {t("uploadDeleteConfirm", { name: askRemove.name })}
-            </p>
-            <div className="ws-upok-foot">
-              <button
-                className="ws-linkbtn"
-                onClick={() => setAskRemove(null)}
-                disabled={deleting !== null}
-              >
-                {t("uploadDeviceCancel")}
-              </button>
-              <button
-                className="ws-cta ws-cta-danger"
-                onClick={() => {
-                  const target = askRemove;
-                  setAskRemove(null);
-                  void removeOne(target.id, target.dir, target.name, target.allowAny);
-                }}
-                disabled={deleting !== null}
-              >
-                {t("uploadDelete")}
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
 
     </motion.div>
   );

@@ -522,9 +522,46 @@ export async function uploadPlugins(args: UploadArgs): Promise<UploadResult> {
   //    fork 落后也不影响 PR 的可读性 —— GitHub 的三点 diff 以 merge-base 算，
   //    上游新增的文件不会出现在「Files changed」里。
   onPhase("commit");
+
+  /**
+   * 覆盖更新的关键一步（2026-11-28 用户报「同插件上传不覆盖」）。
+   *
+   * `base_tree` 是**增量**语义：它只把新 entries 并进去，不会清理旧目录里多出来的文件。
+   * 一个插件从 v1 到 v2 如果删掉了 `helper.js`，直接上传的结果是「新文件盖掉同名旧文件 +
+   * 旧文件继续留在仓库里」—— 装到机器上就是新旧混合，清单里的文件列表和实际目录对不上。
+   *
+   * 所以同名目录已存在时，**先把这个子树整棵删掉**（tree 条目里 `sha: null`），
+   * 再在下一步把新文件铺回去。分两次请求而不是塞进同一个 tree 数组：同一个请求里
+   * 「删目录 + 加同路径文件」的处理顺序 GitHub 没有承诺，不依赖它。
+   */
+  const existing: string[] = [];
+  for (const d of dirs) {
+    const found = await ghOrNull<unknown>(
+      token,
+      `/repos/${login}/${REPO}/contents/plugins/${encodeURIComponent(d)}?ref=${base.sha}`,
+    );
+    if (found) existing.push(d);
+  }
+  let baseTree = base.tree;
+  if (existing.length > 0) {
+    const cleared = await gh<{ sha: string }>(token, `/repos/${login}/${REPO}/git/trees`, {
+      method: "POST",
+      body: JSON.stringify({
+        base_tree: base.tree,
+        tree: existing.map((d) => ({
+          path: `plugins/${d}`,
+          mode: "040000",
+          type: "tree",
+          sha: null,
+        })),
+      }),
+    });
+    baseTree = cleared.sha;
+  }
+
   const tree = await gh<{ sha: string }>(token, `/repos/${login}/${REPO}/git/trees`, {
     method: "POST",
-    body: JSON.stringify({ base_tree: base.tree, tree: entries }),
+    body: JSON.stringify({ base_tree: baseTree, tree: entries }),
   });
 
   const title =

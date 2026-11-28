@@ -83,7 +83,8 @@ test("提交成功后：草稿转「已提交」、表单空出来、不再重�
 test("补上的提醒：等维护者合并 / 未勾规则 / 署名", () => {
   const dlg = read("src/workshop/UploadDialog.tsx");
   assert.match(dlg, /uploadPendingMerge/, "要说明「上传要等合并、下架是自动的」");
-  assert.match(dlg, /uploadNeedAgree/, "按钮为什么是灰的要说出来");
+  // 2026-11-28：上传不再要求勾选同意，「请先勾选规则」这条提醒随之取消
+  assert.doesNotMatch(dlg, /uploadNeedAgree/, "不再有「请先勾选」的提醒");
   assert.match(dlg, /uploadSuccessInline/, "成功提示要带 PR 号和下一步");
   assert.match(dlg, /uploadSignAs/, "表单要显示署名");
 
