@@ -2,6 +2,25 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-28 · 返修 R6（QA 第二轮）+ 面板 1.4.7 发布前最终构建
+
+**做了什么**
+
+- **R6 兜底刷新会被一次断网永久打死**：tick 原本写 `if (error !== null) return;`，而 `error` 只有 `load` 开头的 `setError(null)` 能清 → 失败一次之后 tick 永远进不去 `load`，5 分钟兜底**永久停摆**。改成记**失败时刻**（`lastFailAt`）并按 15 分钟退避：退避期内跳过（不刷噪音），过期**必须**再试一次，成功即清零自愈。
+- 退避判定抽成零依赖纯函数 `src/workshop/refreshBackoff.ts`（`.tsx` 无法被 `node --test` import，否则这条只能靠正则断言）。已按主理人给的出口补卡「允许新增」+ 修订记录 3。
+- **发布前最终构建**（R4/R6 都改了 `App.tsx`，上一版 sha 作废）：`177231` 字节 / `e022163099e178357c9719edc27ca1f6167662f654c35cb0ada9255c9842326e`；`sha256sum` 与 meta 逐字相同，令牌自检零命中。产物在仓库外 `软件迭代/_tmp/workshop-panel-out/`，**未上传、未改 `HIGHEST_PUBLISHED`**。
+
+**涉及文件**
+
+```
+新增  src/workshop/refreshBackoff.ts   （REFRESH_BACKOFF_MS + shouldAutoRefresh）
+修改  src/workshop/App.tsx             （lastFailAt + 失败/成功打点 + tick 走退避）
+修改  tests/workshopFreshness.test.ts  （+2：六种输入 / App 真接上且禁止回潮）
+修改  CHANGELOG-agent.md / STATE.md / docs/agents/cards/…-refresh.md（§7.5 + §9 + 修订 3）
+```
+
+**门禁实测**：`pnpm test` **548 / pass 547 / fail 0 / skip 1** · `cargo test --lib` **338 passed; 0 failed; 16 ignored**（R6 只动前端，无连带）· `pnpm build ✓ built in 7.08s` · `check-silent-errors PASS` · `check-deps PASS` · `check-doc-freshness` 92 条无失效 · `check-scope --base 74b47a2` 4 文件 EXIT 0 · `triage fast（4 文件/105 行）`。
+
 ## 2026-11-28 · 插件中心返修批 R1–R4（QA 对抗回归后）
 
 **做了什么**

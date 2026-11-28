@@ -27,6 +27,7 @@ import {
   type PanelRuntimes,
 } from "./api.ts";
 import { isPanelLocale, panelT, type PanelLocale } from "./i18n.ts";
+import { shouldAutoRefresh } from "./refreshBackoff.ts";
 import { BlinkCaretInput } from "../design/primitives/BlinkCaretInput.tsx";
 import { UploadDialog } from "./UploadDialog.tsx";
 import { dropTakedown, pendingCount, readStore } from "./submissions.ts";
@@ -406,6 +407,15 @@ export function WorkshopPanel() {
    * `cache`：TS 在 `cache = null` 之后会把它的类型收窄成 `null`，
    * 而且 `load` 内部的赋值对调用方的类型收窄也不可见。
    */
+  /**
+   * 上一次拉清单**失败**的时间（ms，0 = 没失败过或已恢复）。
+   *
+   * 兜底刷新靠它退避：`error` 一旦置上就只有 `load` 开头的 `setError(null)` 能清，
+   * 若 tick 只看「有 error 就跳过」，一次断网就能把它永久打死（QA 第二轮实测）。
+   * 所以记时间而不是记布尔：超过退避期就允许再试一次，成功即自愈。
+   */
+  const lastFailAt = useRef(0);
+
   const load = useCallback(async (force: boolean): Promise<WorkshopEntry[]> => {
     // 两级缓存：模块级（同一次打开内）→ localStorage（跨窗口）。
     // 只有后者能让「点开面板」不再每次都等网络。
@@ -454,8 +464,12 @@ export function WorkshopPanel() {
         saveRemoved(kept);
         return kept;
       });
+      // 这一拍成功：把失败时间清掉，兜底刷新立刻回到正常节拍（自愈）
+      lastFailAt.current = 0;
       return next.entries;
     } catch (err) {
+      // 记下失败时刻：兜底 tick 靠它算退避，而不是靠「error 是否非空」（那样会永久停摆）
+      lastFailAt.current = Date.now();
       setError(String(err));
       return [];
     } finally {
@@ -735,7 +749,9 @@ export function WorkshopPanel() {
     if (uploadOpen && pendingSubs > 0) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
-      if (error !== null) return;
+      // 失败退避：退避期内跳过（别把红条刷成噪音），退避期过了**必须**再试一次
+      // —— 早期版本这里写的是「有 error 就跳过」，一次断网就能把它永久打死。
+      if (!shouldAutoRefresh(Date.now(), lastFailAt.current, error !== null)) return;
       void load(true);
     }, IDLE_REFRESH_MS);
     return () => window.clearInterval(timer);

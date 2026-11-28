@@ -8,7 +8,7 @@
 ```text
 - 通道：slow（T02 实测 S7 规模 5 文件/1279 行；T03+T04 预判 S3 跨边界五桶。spec：`.spec/workshop-freshness/spec.md`，留痕见 §7）
 - 写入范围：src/workshop/upload.ts, src/workshop/UploadDialog.tsx, src/workshop/i18n.ts, src/workshop/App.tsx, src/lib/useWorkshopPanel.ts, src/components/PanelHost.tsx, src-tauri/src/workshop.rs, tools/build-workshop-panel.mjs, CHANGELOG-agent.md, STATE.md, docs/agents/rules/github-upload.md, tests/workshopFreshness.test.ts
-- 允许新增：tools/panel-meta.mjs, tests/workshopUploadFork.test.ts, tests/workshopPanelMeta.test.ts, docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md, .spec/workshop-freshness/spec.md
+- 允许新增：tools/panel-meta.mjs, tests/workshopUploadFork.test.ts, tests/workshopPanelMeta.test.ts, docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md, .spec/workshop-freshness/spec.md, src/workshop/refreshBackoff.ts
 - S8=否（顶格重试声明：未发生 fast lane 三件套连续失败后顶格重试）
 ```
 
@@ -865,6 +865,104 @@ EXIT=1
 ③ 代价二：每次自动刷新会走 `load(true)`、短暂把刷新按钮转起来（`loading` 状态），每 5 分钟一次、持续约百毫秒 —— 有意不加遮掩，因为「它在后台拉数据」本来就该有反馈；
 ④ 断网时**不自动重试**（`error !== null` 就跳过这一拍），否则每 5 分钟弹一条红条只是噪音；用户点刷新或重开面板仍会立刻重试。
 
+### 7.5 返修批 R6（QA 第二轮）+ 发布前最终构建（2026-11-28）
+
+> QA 第二轮全绿；主理人补一条**不接受带上线**的项：兜底刷新会被一次断网永久打死。
+
+**R6 · 兜底刷新不许被一次断网永久打死**
+
+| 项 | 内容 |
+|---|---|
+| 问题 | 原 tick 写的是 `if (error !== null) return;`，而 `error` 只有 `load` 开头的 `setError(null)` 能清 → 失败一次之后 tick 永远进不去 `load`，错误永远清不掉，**5 分钟兜底永久停摆**（直到用户手点刷新或重开面板）。与用户原话「面板不会自动更新最新插件信息」直接冲突 |
+| 修法 | 记**失败时刻**而不是记布尔：`const lastFailAt = useRef(0)`；`load` 失败时 `= Date.now()`、成功时 `= 0`；tick 改走纯函数 `shouldAutoRefresh(now, lastFailAt, hasError)` —— 退避期内跳过（不刷噪音），**超过 15 分钟必须再试一次**（`load` 开头清错误，成功即自愈） |
+| 落点 | `src/workshop/refreshBackoff.ts:18`（`REFRESH_BACKOFF_MS = 15 * 60_000`）、`:29`（`shouldAutoRefresh`）、`src/workshop/App.tsx:417 / 468 / 472 / 754` |
+| 为什么要新建一个文件 | `App.tsx` 是 `.tsx`，`node --test` 里 import 不了（JSX 不剥类型），而这段 if 正是「会不会永久停摆」的唯一开关 → 抽成零依赖纯函数才能有机械断言。**已按主理人给的出口补卡**：`src/workshop/refreshBackoff.ts` 补进 §0「允许新增」，见卡末「修订 3」 |
+| 新增测试 | `tests/workshopFreshness.test.ts:165`（六种输入：首拍跳过 / 14 分钟仍跳过 / 15 分钟必须重试 / 无错误照常 / 成功后清零 / 无时间戳保守跳过）、`:183`（App 真的接上了退避，且**禁止**回到 `if (error !== null) return;`） |
+
+```text
+$ pnpm test
+# tests 548
+# pass 547
+# fail 0
+# skipped 1
+（546 → 548：R6 两条）
+
+$ cargo test --lib
+TEST_EXIT=0
+test result: ok. 338 passed; 0 failed; 16 ignored; 0 measured; 0 filtered out; finished in 1.27s
+（R6 只动前端，338 未变 —— 确认没有连带）
+
+$ pnpm build
+✓ built in 7.08s
+
+$ node scripts/check-silent-errors.mjs --base HEAD
+PASS
+
+$ node scripts/check-deps.mjs --base HEAD
+PASS
+
+$ bash scripts/check-doc-freshness.sh
+[check-doc-freshness] 通过：检查 92 条路径引用，无失效引用
+
+# 测量 1：只算代码（4 文件/105 行）
+$ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base 74b47a2
+[check-scope] 通过：4 个改动文件全部在写入范围内
+EXIT 0
+
+$ bash scripts/triage.sh --base HEAD --card docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md
+判级：fast（未命中 S1–S12；diff 4 文件/105 行；base=HEAD；rules=S-1.3）
+
+# 测量 2：最终状态（含本节 + §9 + CHANGELOG + STATE 留痕）—— 以这条为准
+$ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base 74b47a2
+[check-scope] 通过：6 个改动文件全部在写入范围内
+EXIT 0
+
+$ bash scripts/triage.sh --base HEAD --card docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md
+判级：fast（未命中 S1–S12；diff 6 文件/220 行；base=HEAD；rules=S-1.3）
+```
+
+**发布前最终构建（R4/R6 都改了 App.tsx，上一版 sha 作废）**
+
+```text
+$ node tools/build-workshop-panel.mjs --version 1.4.7 --meta-in <线上 1.4.5 资产的副本>
+体积：177231 字节
+sha256：e022163099e178357c9719edc27ca1f6167662f654c35cb0ada9255c9842326e
+内部结构：
+  workshop.html（2675 字节）
+  assets/modulepreload-polyfill-B5Qt9EMX.js（711 字节）
+  assets/springs--t91Wian.js（328315 字节）
+  assets/springs-DwrBdJhz.css（852 字节）
+  assets/workshop-B1XwUcSU.css（25859 字节）
+  assets/workshop-D678hFNx.js（206821 字节）
+meta：…\软件迭代\_tmp\workshop-panel-out\panel-fm-meta.json
+  version=1.4.7  size=177231  sha256=e022163099e178357c9719edc27ca1f6167662f654c35cb0ada9255c9842326e
+  版本闸门：> 1.4.6（历史最高已发布版本）
+EXIT=0
+
+$ sha256sum panel-fm.zip
+e022163099e178357c9719edc27ca1f6167662f654c35cb0ada9255c9842326e *panel-fm.zip   ← 与 meta 逐字相同
+
+$ stat -c %s panel-fm.zip
+177231                                                                                ← 与 meta.size 相同
+
+# 令牌自检（构建脚本写盘前已跑一遍并放行；这里再人工扫一次文本产物）
+$ grep -c -E "ghp_|github_pat_|gho_|ghu_|ghs_" workshop.html assets/workshop-D678hFNx.js assets/workshop-B1XwUcSU.css assets/springs--t91Wian.js
+workshop.html:0        assets/workshop-D678hFNx.js:0
+assets/workshop-B1XwUcSU.css:0   assets/springs--t91Wian.js:0        ← 零命中
+```
+
+`panel-fm-meta.json` 全文（207 字节，逐字如下）：
+
+```json
+{
+  "version": "1.4.7",
+  "sha256": "e022163099e178357c9719edc27ca1f6167662f654c35cb0ada9255c9842326e",
+  "size": 177231
+}
+```
+
+**未发布的声明**：产物落在仓库外 `E:\Users\87557\文档\wordbuddy\软件迭代\_tmp\workshop-panel-out\`，**没有上传任何 release 资产、没有动 registry 仓、没有改 `HIGHEST_PUBLISHED`**（抬到 1.4.7 是发版成功之后的事）。这台机器没有 `gh`，发布由用户在自己终端按 §6 顺序执行：**先传 zip、再传 meta**。
+
 ---
 
 ## 8. 风险与待确认项
@@ -896,6 +994,8 @@ EXIT=1
 - [x] R2：`PANEL_UPDATE_BUSY` 互斥有测试 → `cargo test --lib` 336 → **338**（互斥 + `Drop` 解锁各一条）
 - [x] R3：`--meta-in` 旧基线不能放低版本过闸 → `HIGHEST_PUBLISHED = "1.4.6"`；基线 1.4.1 + `1.4.2` 被拒且理由里点明 `1.4.6`
 - [x] R4：面板常开时清单自动跟进 → 仅可见时 5 分钟兜底刷新，与 pending 轮询互斥、错误态不自动重试（P1 补强，不改 spec 9 条验收，见 §7.4）
+- [x] R6：兜底刷新不被一次断网永久打死 → 按失败时刻退避 15 分钟（`refreshBackoff.ts` + `App.tsx:417/468/472/754`）；新增 2 条测试（首拍跳过 / 过 15 分钟必重试 / 成功清零）；`pnpm test` **548**
+- [x] 发布前最终构建：`size=177231`、`sha256=e0221630…2326e`，`sha256sum` 与 meta 逐字相同、令牌零命中（见 §7.5）；**未上传、未改 `HIGHEST_PUBLISHED`**
 - [x] 门禁原始输出全部贴回本卡（§7.1；G4/G5 因未改 Rust 未跑，已在该节声明）
 - [x] `CHANGELOG-agent.md` 追加一行；`STATE.md` 覆盖为当前状态
 - [x] 本次教训进对应规则「陷阱」段：`docs/agents/rules/github-upload.md` §8「已知坑」新增第 7 条（OAuth 令牌缺 `workflow` scope 时 fork 永远无法被程序同步；别再用「对齐 fork」的思路修上传冲突）
@@ -907,6 +1007,7 @@ EXIT=1
 
 2026-11-28 修订：补入 3 个留痕文件（主理人裁定；初版漏列，导致 check-scope 误判越界）
 2026-11-28 修订 2：补入 tests/workshopFreshness.test.ts（卡 §5 T03 行已列、§0 漏同步；主理人裁定，非扩大范围）
+2026-11-28 修订 3：补入 src/workshop/refreshBackoff.ts（R6 的退避判定抽成零依赖纯函数，`.tsx` 无法被 `node --test` import；主理人返修单 R6 给出的出口「不在就先补卡并留修订记录 3」）
 
 ---
 

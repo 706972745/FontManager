@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { REFRESH_BACKOFF_MS, shouldAutoRefresh } from "../src/workshop/refreshBackoff.ts";
 
 /**
  * 「已经下架了，插件中心还显示它，刷新也没用」（2026-11-25 真机）。
@@ -151,4 +152,47 @@ test("清单陈旧不再装没事：超过 30 分钟给一句提示（九套语�
 
   const i18n = read("src/workshop/i18n.ts");
   assert.equal((i18n.match(/"updatedStaleHint"/g) ?? []).length, 9, "要九套语言");
+});
+
+/**
+ * R6（2026-11-28 QA 第二轮实测）：兜底刷新曾被「一次断网」永久打死。
+ *
+ * 原实现是 `if (error !== null) return;`，而 `error` 只有 `load` 开头的
+ * `setError(null)` 能清 —— 于是失败一次之后 tick 永远进不去 `load`，错误永远清不掉，
+ * 兜底刷新**永久停摆**（直到用户手点刷新或重开面板）。与用户原话「面板不会自动更新
+ * 最新插件信息」直接冲突。现在改成按**失败时刻**退避：退避期内跳过，过期必须再试一次。
+ */
+test("兜底刷新：失败后第一拍跳过、超过 15 分钟必须重试、成功即清零", () => {
+  const t0 = 1_700_000_000_000;
+  // ① 失败后的第一拍跳过（别把红条刷成噪音）
+  assert.equal(shouldAutoRefresh(t0 + 60_000, t0, true), false);
+  assert.equal(shouldAutoRefresh(t0 + 14 * 60_000, t0, true), false);
+  // ② 超过退避期必须允许重试一次 —— 否则一次断网就永久停摆
+  assert.equal(shouldAutoRefresh(t0 + 15 * 60_000, t0, true), true);
+  assert.equal(shouldAutoRefresh(t0 + 60 * 60_000, t0, true), true);
+  // ③ 没错误：每一拍都照常拉
+  assert.equal(shouldAutoRefresh(t0, 0, false), true);
+  // ④ 成功后被清零（lastFailAt = 0）+ 无错误 → 立刻恢复常规节拍
+  assert.equal(shouldAutoRefresh(t0 + 1, 0, false), true);
+  // ⑤ 有错误但没记时间（异常组合）：保守跳过，不猜
+  assert.equal(shouldAutoRefresh(t0, 0, true), false);
+  // ⑥ 退避常量就是 15 分钟（与 App 里的口径一致）
+  assert.equal(REFRESH_BACKOFF_MS, 15 * 60_000);
+});
+
+test("App 真的接上了退避：失败记时间、成功清零、tick 不再只看 error 是否非空", () => {
+  const app = read("src/workshop/App.tsx");
+  assert.match(app, /const lastFailAt = useRef\(0\)/, "要记失败时刻，而不是记一个布尔");
+  assert.match(app, /lastFailAt\.current = Date\.now\(\)/, "失败路径要记时间");
+  assert.match(app, /lastFailAt\.current = 0/, "成功一次就要清零（自愈）");
+  assert.match(
+    app,
+    /shouldAutoRefresh\(Date\.now\(\), lastFailAt\.current, error !== null\)/,
+    "tick 必须走退避判定",
+  );
+  assert.equal(
+    /if \(error !== null\) return;/.test(app),
+    false,
+    "回到「只看 error」就又是一次断网永久停摆（R6 的原形）",
+  );
 });

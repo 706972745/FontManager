@@ -26,7 +26,7 @@ T02/T03/T04 三批全部提交、门禁全绿（前端 543 用例 / Rust 336 + 1
 | T04 三条自测 | ✅ | 1.4.6 失败 · 1.0.0 失败 · 1.4.7 成功（`meta.sha256 == sha256sum` = `cf377550…ef7a`，177041 字节） |
 | G1 `pnpm i18n:check` | ✅ | `OK` |
 | G2 `pnpm build` | ✅ | `✓ built in 6.24s` |
-| G3 `pnpm test` | ✅ | `tests 546 / pass 545 / fail 0 / skipped 1`（T04 后 543 → R1 两条 + R3 一条） |
+| G3 `pnpm test` | ✅ | `tests 548 / pass 547 / fail 0 / skipped 1`（R6 +2） |
 | G4 `cargo check --locked --all-targets` | ✅ | `Finished dev profile [unoptimized + debuginfo] target(s) in 5.42s` |
 | G5 `cargo test --lib` | ✅ | `338 passed; 0 failed; 16 ignored`（336 → 338 = R2 的两条锁测试） |
 | G6 `check-silent-paths` | ✅ | `FAIL 0 · WARN 2 · PASS`（存量） |
@@ -39,6 +39,8 @@ T02/T03/T04 三批全部提交、门禁全绿（前端 543 用例 / Rust 336 + 1
 | `apply-upload.yml` 抽出 | ✅ 仓库外 | `spaces/2026_11_28_11-55-21/apply-upload.yml`，262 行 / 13845 字节，PyYAML 通过，**未进本仓** |
 | T05（AGGREGATE_PAT / ruleset / 发 1.4.7） | ⛔ 未开工 | 需维护者授权与跨仓操作 |
 | 返修批 R1–R4（QA 对抗回归后） | ✅ 已修 | R1 连点双发 → `createUploadGate()`；R2 互斥补两条锁测试（336→338）；R3 加 `HIGHEST_PUBLISHED=1.4.6` 硬下限；R4 可见时 5 分钟兜底刷新 |
+| 返修 R6（QA 第二轮） | ✅ 已修 | 兜底刷新按失败时刻退避 15 分钟（`refreshBackoff.ts`），不再被一次断网永久打死 |
+| 面板 1.4.7 发布前构建 | ✅ 产物就绪 | `177231` 字节 / `e0221630…2326e`，`sha256sum` 与 meta 逐字相同，令牌零命中；产物在仓库外 `软件迭代/_tmp/workshop-panel-out/`，**未上传** |
 
 ## 已做决策
 
