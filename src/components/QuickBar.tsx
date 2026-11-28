@@ -11,7 +11,16 @@ import {
   Type,
   X,
 } from "lucide-react";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { openContextMenu } from "../design/primitives/ContextMenu";
 import { useMarquee } from "../design/primitives/useMarquee";
@@ -121,7 +130,26 @@ function QuickFaceRow({
   );
 }
 
-function QuickItem({ family, index }: { family: Family; index: number }) {
+/**
+ * 一行速览条目。
+ *
+ * **为什么要 `memo`**（2026-11-28，滚动卡顿第二轮）：虚拟化在滚动时只换 1–2 行，
+ * 但虚拟列表的区间一变，`QuickBar` 整个重渲染，`<QuickItem>` 每次都在新的 map 里
+ * 重新求值 —— 13 行 × 14 个 store 订阅 + 派生计算全部白跑。`families` 是 `useMemo`
+ * 的产物，纯滚动时数组身份不变、`family` 对象身份也不变，所以 `memo` 的浅比较在
+ * 滚动路径上**必然命中**，只剩新挂载的 1–2 行需要跑。
+ *
+ * 注意：`memo` 只挡「父级重渲染」。组件内部的 store 订阅（`useFontStore`、`useIntro`、
+ * `useT` 等）仍然各自生效，启停字体、改示例文字、切字号档都会照常刷新 —— 这不是
+ * 「冻结渲染」，是跳过没必要的重复求值。
+ */
+const QuickItem = memo(function QuickItem({
+  family,
+  index,
+}: {
+  family: Family;
+  index: number;
+}) {
   const t = useT();
   // 速览里同样按界面语言显示字体名（与完整界面一个口径）
   const displayName = useDisplayName();
@@ -416,7 +444,7 @@ function QuickItem({ family, index }: { family: Family; index: number }) {
       </AnimatePresence>
     </Item>
   );
-}
+});
 
 export function QuickBar() {
   const t = useT();

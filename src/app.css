@@ -7142,11 +7142,18 @@ body.ui-fade-out .app-frame {
   outline: none;
   transition: background-color var(--t-quick) ease-out;
   /**
-   * 屏幕外的行跳过布局与绘制，进入速览时才不会把主线程占住几百毫秒。
-   * contain-intrinsic-size 给基准行高，滚动条才不会跳。
+   * 这里**不再用** `content-visibility: auto` + `contain-intrinsic-size`（2026-11-28 移除）。
+   *
+   * 那条规则是**虚拟化之前**写的（原文：「屏幕外的行跳过布局与绘制，进入速览时才
+   * 不会把主线程占住几百毫秒」）—— 当时 4211 行全部挂载，靠它跳过屏外行的绘制。
+   * 现在虚拟列表只挂视口 + overscan 那 12~19 行，屏外本来就没有节点，收益趋零。
+   *
+   * 反过来它有害：被跳过的元素按 `contain-intrinsic-size` 报尺寸，而虚拟列表的
+   * `measureElement` 拿到的就是 `offsetHeight` —— 首次滚过的行会先报 112px，进视野后
+   * 真实高度（96px 档约 118、展开字重时更高）才经 ResizeObserver 纠正，触发
+   * `resizeItem` → `applyScrollAdjustment` 改写 `scrollTop`，表现为「第一次往下滚时
+   * 列表自己跳一下」。虚拟化已经接管了「只渲染可见部分」，这层 containment 是重复的。
    */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 112px;
 }
 /* 行底发丝线：左右各内缩 24（450 宽），和顶栏表头线对齐 */
 .qb-item::after {
