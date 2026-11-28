@@ -101,7 +101,26 @@ test("补上的提醒：等维护者合并 / 未勾规则 / 署名", () => {
     "uploadSubmittedTag",
     "uploadSubmittedHint",
     "uploadSignAs",
+    "uploadDirectDone",
   ]) {
     assert.equal((i18n.match(new RegExp(`"${key}"`, "g")) ?? []).length, 9, `${key} 要九套语言`);
   }
+});
+
+test("上传：维护者直推 main，推不动才回退 PR", () => {
+  const up = read("src/workshop/upload.ts");
+  // 2026-11-28 用户要求「插件中心上传的直接生效，不用去 GitHub 合 PR」
+  assert.match(up, /async function uploadDirect\(/, "要有直推实现");
+  assert.match(up, /return await uploadDirect\(token, login, items, dirs, onPhase\)/, "先试直推");
+  assert.match(
+    up,
+    /\[403, 404, 409, 422\]\.includes\(e\.status\)/,
+    "只有无权限/冲突才回退，其它错误必须抛",
+  );
+  assert.match(up, /force: false/, "直推 main 不带 force（不顶掉别人的提交）");
+  assert.match(up, /mode: "040000",[\s\S]{0,80}sha: null/, "覆盖时先按子树删除旧目录");
+
+  const dlg = read("src/workshop/UploadDialog.tsx");
+  assert.match(dlg, /if \(out\.direct\)/, "界面要区分直推与 PR 两种结果");
+  assert.match(dlg, /uploadDirectDone/, "直推成功要有自己的文案");
 });

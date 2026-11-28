@@ -152,7 +152,12 @@ export function UploadDialog({
    * 人也没被告知「接下来要等维护者合并」。现在改成面板顶部的内联条 + 草稿转
    * 「已提交」行，人不离开这个面板就能继续看/继续传。
    */
-  const [banner, setBanner] = useState<{ prUrl: string; prNumber: number } | null>(null);
+  const [banner, setBanner] = useState<{
+    prUrl: string;
+    prNumber: number;
+    /** 直推成功（无 PR）：提示条写成「已直接上架」而不是「等合并」 */
+    direct?: boolean;
+  } | null>(null);
   /** 正在下架的目录（按钮显示 loading、其余禁用） */
   const [deleting, setDeleting] = useState<string | null>(null);
   /**
@@ -700,21 +705,29 @@ export function UploadDialog({
         ),
       );
       setActiveKey(null);
-      // 落一份持久记录（2026-11-26）：关掉弹窗再打开，这一批仍然以「等待审核」
-      // 挂在「我的提交」里 —— 以前提示条是组件 state，一关就没了，用户以为没传成功。
-      setSubs(
-        addUploads(
-          batch.map((d) => ({
-            dir: `${d.form.id.trim()}__${author}`,
-            id: d.form.id.trim(),
-            name: d.form.name.trim() || d.dirName,
-            version: d.form.version.trim(),
-            prNumber: out.prNumber,
-            prUrl: out.prUrl,
-          })),
-        ),
-      );
-      setBanner({ prUrl: out.prUrl, prNumber: out.prNumber });
+
+      if (out.direct) {
+        // 直推：没有 PR 号可追踪，所以不写「我的提交」；立刻拉一次清单，
+        // 让刚上架的条目当场出现在中心里（以前要等聚合脚本，约 1–2 分钟）。
+        setBanner({ prUrl: "", prNumber: 0, direct: true });
+        onRefresh();
+      } else {
+        // 落一份持久记录（2026-11-26）：关掉弹窗再打开，这一批仍然以「等待审核」
+        // 挂在「我的提交」里 —— 以前提示条是组件 state，一关就没了，用户以为没传成功。
+        setSubs(
+          addUploads(
+            batch.map((d) => ({
+              dir: `${d.form.id.trim()}__${author}`,
+              id: d.form.id.trim(),
+              name: d.form.name.trim() || d.dirName,
+              version: d.form.version.trim(),
+              prNumber: out.prNumber,
+              prUrl: out.prUrl,
+            })),
+          ),
+        );
+        setBanner({ prUrl: out.prUrl, prNumber: out.prNumber });
+      }
     } catch (e) {
       // UploadMessage 自带 i18n key（还没选插件 / fork 没就绪）—— 直接翻，别再包一层
       if (e instanceof UploadMessage) setError(t(e.key));
@@ -798,15 +811,21 @@ export function UploadDialog({
               </span>
               <div className="ws-up-banner-text">
                 <strong>{t("uploadSuccessTitle")}</strong>{" "}
-                {t("uploadSuccessInline", { number: banner.prNumber })}
-                <div className="ws-up-banner-note">{t("uploadPendingMerge")}</div>
+                {banner.direct
+                  ? t("uploadDirectDone")
+                  : t("uploadSuccessInline", { number: banner.prNumber })}
+                {!banner.direct && (
+                  <div className="ws-up-banner-note">{t("uploadPendingMerge")}</div>
+                )}
               </div>
-              <button
-                className="ws-linkbtn ws-up-banner-link"
-                onClick={() => void panelApi.openUrl(banner.prUrl)}
-              >
-                {t("uploadOpenPr")}
-              </button>
+              {!banner.direct && (
+                <button
+                  className="ws-linkbtn ws-up-banner-link"
+                  onClick={() => void panelApi.openUrl(banner.prUrl)}
+                >
+                  {t("uploadOpenPr")}
+                </button>
+              )}
               <button
                 className="ws-banner-close"
                 onClick={() => setBanner(null)}

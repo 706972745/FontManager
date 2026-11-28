@@ -332,6 +332,11 @@ export interface UploadResult {
   prUrl: string;
   prNumber: number;
   branch: string;
+  /**
+   * 直推成功（维护者，没有 PR）。此时 `prUrl` 为空串、`prNumber` 为 0，
+   * 界面要显示「已直接上架」而不是「等待合并」。
+   */
+  direct?: boolean;
 }
 
 /** 一次上传里的一个插件 */
@@ -430,6 +435,128 @@ async function forkBase(
 }
 
 /**
+ * 维护者直推：上传**即时生效**，不开 PR（2026-11-28 用户要求「从插件中心上传的直接操作」）。
+ *
+ * 走的是 `deletePluginsDirect` 同一条路：在上游 main 上造一个 commit，然后 PATCH ref。
+ * `force: false` —— 期间别人推过 main 会 422，让别人的提交先走，由上层回退到 fork + PR。
+ *
+ * 只对能推 main 的账号有效（仓库 admin / maintain / push）。普通作者调用会在
+ * 第一个写请求就 403，上层捕获后照旧走 PR —— 这不是降级，是权限事实。
+ */
+async function uploadDirect(
+  token: string,
+  login: string,
+  items: UploadItem[],
+  dirs: string[],
+  onPhase: UploadArgs["onPhase"],
+): Promise<UploadResult> {
+  const head = await gh<{ object: { sha: string } }>(token, `${UPSTREAM_API}/git/ref/heads/main`);
+  const baseSha = head.object.sha;
+  const baseCommit = await gh<{ tree: { sha: string } }>(
+    token,
+    `${UPSTREAM_API}/git/commits/${baseSha}`,
+  );
+  let baseTree = baseCommit.tree.sha;
+
+  // 覆盖语义：同名目录先整棵删掉（理由见 uploadPlugins 第 ⑥ 步的长注释）
+  const existing: string[] = [];
+  for (const d of dirs) {
+    const found = await ghOrNull<unknown>(
+      token,
+      `${UPSTREAM_API}/contents/plugins/${encodeURIComponent(d)}?ref=${baseSha}`,
+    );
+    if (found) existing.push(d);
+  }
+  if (existing.length > 0) {
+    const cleared = await gh<{ sha: string }>(token, `${UPSTREAM_API}/git/trees`, {
+      method: "POST",
+      body: JSON.stringify({
+        base_tree: baseTree,
+        tree: existing.map((d) => ({
+          path: `plugins/${d}`,
+          mode: "040000",
+          type: "tree",
+          sha: null,
+        })),
+      }),
+    });
+    baseTree = cleared.sha;
+  }
+
+  const totalSteps = items.reduce(
+    (n, it) => n + it.files.filter((f) => f.path !== "plugin.json").length + 1,
+    0,
+  );
+  let done = 0;
+  const entries: { path: string; mode: string; type: string; sha: string }[] = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const dir = dirs[i];
+    for (const f of it.files) {
+      if (f.path === "plugin.json") continue;
+      const created = await gh<{ sha: string }>(token, `${UPSTREAM_API}/git/blobs`, {
+        method: "POST",
+        body: JSON.stringify({ content: toBase64(f.bytes), encoding: "base64" }),
+      });
+      entries.push({
+        path: `plugins/${dir}/${f.path}`,
+        mode: "100644",
+        type: "blob",
+        sha: created.sha,
+      });
+      done += 1;
+      onPhase("upload", done, totalSteps);
+    }
+
+    const manifest = buildManifest(it.form, it.author.trim() || login, it.files);
+    const manifestBlob = await gh<{ sha: string }>(token, `${UPSTREAM_API}/git/blobs`, {
+      method: "POST",
+      body: JSON.stringify({
+        content: toBase64(new TextEncoder().encode(JSON.stringify(manifest, null, 2) + "\n")),
+        encoding: "base64",
+      }),
+    });
+    entries.push({
+      path: `plugins/${dir}/plugin.json`,
+      mode: "100644",
+      type: "blob",
+      sha: manifestBlob.sha,
+    });
+    done += 1;
+    onPhase("upload", done, totalSteps);
+  }
+
+  onPhase("commit");
+  const tree = await gh<{ sha: string }>(token, `${UPSTREAM_API}/git/trees`, {
+    method: "POST",
+    body: JSON.stringify({ base_tree: baseTree, tree: entries }),
+  });
+
+  const title =
+    items.length === 1
+      ? `[upload] ${items[0].form.name} v${items[0].form.version} by ${login}`
+      : `[upload] ${items.length} 个插件 by ${login}`;
+  const commit = await gh<{ sha: string }>(token, `${UPSTREAM_API}/git/commits`, {
+    method: "POST",
+    body: JSON.stringify({
+      message: `${title}\n\n由作者在 FontManager 插件中心直推（维护者权限，未开 PR）。`,
+      tree: tree.sha,
+      parents: [baseSha],
+    }),
+  });
+
+  await gh(token, `${UPSTREAM_API}/git/refs/heads/main`, {
+    method: "PATCH",
+    body: JSON.stringify({ sha: commit.sha, force: false }),
+  });
+
+  // 直推没有「创建 PR」这一步，不再推进到 `pr` 阶段 —— 免得进度条停在
+  // 「正在创建审核请求」上再突然变成成功，看着像两件事。
+  return { prUrl: "", prNumber: 0, branch: "", direct: true };
+}
+
+/**
  * 走一遍完整上传：fork → 同步 main → 逐文件 blob → tree → commit → ref → PR。
  *
  * 多个插件共用**一次**提交：tree 的 entries 按 `plugins/<id>__<author>/...` 铺开，
@@ -446,6 +573,16 @@ export async function uploadPlugins(args: UploadArgs): Promise<UploadResult> {
   // 分支名用第一个插件 + 时间戳；批量时也只建一条分支
   const branch = `upload/${first.form.id}-${Date.now()}`;
   const dirs = items.map((it) => `${it.form.id}__${it.author.trim() || login}`);
+
+  // ⓪ 先试直推（维护者）：上传即时生效，不开 PR（2026-11-28 用户要求）。
+  //    只有「推不动 main / 期间别人推过」才回退到 fork + PR；
+  //    其它错误（网络、5xx）照原样抛 —— 不能静默降级，否则用户以为直推成功、
+  //    实际只开了个 PR 躺在那里等合并。
+  try {
+    return await uploadDirect(token, login, items, dirs, onPhase);
+  } catch (e) {
+    if (!(e instanceof GhError && [403, 404, 409, 422].includes(e.status))) throw e;
+  }
 
   // ① 上游 main 的提交与树（我们的新 tree 以它为 base，只加自己这一层目录）
   const upRef = await gh<{ object: { sha: string } }>(

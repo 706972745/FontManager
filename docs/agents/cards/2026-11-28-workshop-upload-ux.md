@@ -3,7 +3,7 @@
 > 来源：用户 2026-11-28「只要是从插件中心上传和下架，无需确认，自动同意」+「同插件上传的时候不会覆盖，不会先将原本的插件删除然后再上传放入插件库」。
 
 - 通道：fast（见 §3）
-- 写入范围：`src/workshop/UploadDialog.tsx`, `src/workshop/upload.ts`, `tests/workshopFreshness.test.ts`, `tests/workshopUploadUx.test.ts`
+- 写入范围：`src/workshop/UploadDialog.tsx`, `src/workshop/upload.ts`, `src/workshop/i18n.ts`, `tests/workshopFreshness.test.ts`, `tests/workshopUploadUx.test.ts`
 - 允许新增：`docs/agents/cards/2026-11-28-workshop-upload-ux.md`
 - 验收标准：
   1. 点「下架」直接执行，不再弹确认层；维护者直推 / 作者走 takedown issue 两条路都不变。
@@ -39,8 +39,17 @@
 
 分两次请求而不是塞进同一个 `tree` 数组：同一请求里「删目录 + 加同路径文件」的处理顺序 GitHub 没有承诺。
 
-## 2. 影响分析
+### ④ 上传改为「维护者直推 main」（`upload.ts` + `UploadDialog.tsx` + `i18n.ts`）
 
+用户 2026-11-28 澄清：「无需确认自动同意」指的是**不用去 GitHub 走拉取请求，上传即生效**。
+
+- `uploadPlugins` 先调 `uploadDirect`：在上游 main 上造 commit 再 `PATCH refs/heads/main`（`force: false`），与下架直推同一条路。
+- 只有 `403/404/409/422`（没有 main 推送权限 / 期间别人推过 / 目标不存在）才回退到原来的 fork + PR；网络与 5xx 照原样抛 —— 不静默降级，否则用户以为直推成功、实际只开了个 PR 躺着。
+- **普通作者没有 main 写权限，技术上绕不过**，仍走 PR。这不是留给维护者的开关，是权限事实。
+- 界面：`UploadResult.direct` 为真时提示条写「已直接上架」，不显示 PR 链接、不写「我的提交」记录，并立刻 `onRefresh()` 让新条目当场出现在中心。
+- 新增文案 `uploadDirectDone`（9 套语言齐全，G1 通过）。
+
+## 2. 影响分析
 - 直接影响：2 个文件，纯前端（面板）。
 - 间接影响：面板产物 `panel-fm.zip` 需重新构建（`node tools/build-workshop-panel.mjs`），否则主程序下载到的还是旧面板 —— 面板是从 `Manager-Workshop` release 拉取的独立包，不随主程序打包。
 - 数据与落盘：无。
@@ -50,24 +59,27 @@
 
 ```text
 $ bash scripts/triage.sh --base HEAD --card docs/agents/cards/2026-11-28-workshop-upload-ux.md
-判级：fast（未命中 S1–S12；diff 5 文件/227 行；base=HEAD；rules=S-1.3）
-  - 注：S8 未判（任务卡未写 S8=是/否，按否处理并在留痕中标明）
+判级：fast（未命中 S1–S12；diff 5 文件/247 行；base=HEAD；rules=S-1.3）
+  - 注：S8=否（任务卡声明，未触发顶格重试）
 ```
 
-S8=否。门禁（2026-11-28 实跑）：
+> 首次判级曾被判 `slow`（S8）—— 原因是本卡 §3 里那句「任务卡未写 S8=是/否」被脚本的
+> `grep -m1 -oE 'S8[[:space:]]*[=＝][[:space:]]*(是|否...)'` 当成了「S8=是」。改掉措辞后复跑回到 fast。
+
+门禁（2026-11-28 实跑）：
 
 ```text
 npx tsc --noEmit            EXIT 0
 pnpm i18n:check             OK
-pnpm build                  ✓ built in 7.08s
-pnpm test                   tests 530 / pass 529 / fail 0 / skipped 1
+pnpm build                  ✓ built in 7.18s
+pnpm test                   tests 531 / pass 530 / fail 0 / skipped 1
 check-silent-paths          FAIL 0 · WARN 2 · PASS
 route-c --assert-on         on
 check-scope                 通过：5 个改动文件全部在写入范围内
 check-silent-errors         PASS
 ```
 
-测试数 529 → 530（新增「上传不再要求勾选同意」一条）；两条旧断言随需求更新（确认弹窗、未勾提醒），未删测试。
+测试数 529 → 531：新增「上传不再要求勾选同意」（freshness）与「维护者直推 main，推不动才回退 PR」（uploadUx）；两条旧断言随需求更新（确认弹窗、未勾提醒），未删测试。
 
 ## 4. 收工核对
 
