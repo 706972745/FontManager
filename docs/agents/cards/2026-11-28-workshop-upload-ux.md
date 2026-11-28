@@ -87,6 +87,7 @@ check-silent-errors         PASS
 - [x] 上传无 `agreed` 闸门，规则列表仍在
 - [x] 覆盖路径先删后加；新建路径不多发删除请求（`ghOrNull` 404 跳过）
 - [x] 门禁原始输出已贴（§3）
-- [x] `panel-fm.zip` 已重新构建：173,485 字节 · sha256 `311dd1a6a6ae5f44a63448335586224f2f835c2e4cef3fb090a863904685f1c2`
+- [x] `panel-fm.zip` 已重新构建：174,090 字节 · sha256 `62b5a53e8c9aaada94d0207d6a38d71bab5067ec871ae7f35bd5dbe5f557d3e2`
 - [x] 本机面板缓存已替换并重启验证（旧包备份 `data/workshop-panel.bak-1128-0950`）
-- [ ] 面板发布到 `Manager-Workshop` release v1（需该仓库写权限，待确认）
+- [x] 面板发布到 `Manager-Workshop` release v1：2026-11-28 10:0x，`panel-fm.zip` 174,090 / `panel-fm-meta.json` version 1.4.2；已按客户端路径下载验证 sha 与 size 均一致
+- [x] 上传自动合并：`Manager-Workshop` 新增 `.github/workflows/auto-merge.yml`（commit `158bc307`，GitHub 已识别为 active）。监听 `Validate plugin PRs` 的完成事件，通过即 squash merge；只合「全部改动在 `plugins/` 下 + 来自 fork + 非 draft」的 PR
