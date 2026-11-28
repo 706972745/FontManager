@@ -596,15 +596,26 @@ export async function uploadPlugins(args: UploadArgs): Promise<UploadResult> {
 
   // ⑧ 开 PR（对上游）：多个插件仍是**一个** PR，正文里逐个列清
   onPhase("pr");
-  const pr = await gh<{ html_url: string; number: number }>(token, `${UPSTREAM_API}/pulls`, {
-    method: "POST",
-    body: JSON.stringify({
-      title,
-      head: `${login}:${branch}`,
-      base: "main",
-      body: buildPrBody(items, login),
-    }),
-  });
+  let pr: { html_url: string; number: number };
+  try {
+    pr = await gh<{ html_url: string; number: number }>(token, `${UPSTREAM_API}/pulls`, {
+      method: "POST",
+      body: JSON.stringify({
+        title,
+        head: `${login}:${branch}`,
+        base: "main",
+        body: buildPrBody(items, login),
+      }),
+    });
+  } catch (e) {
+    // 覆盖上传时，如果新内容与线上**逐字节相同**，删掉再放回去的 commit 没有任何
+    // 变更，GitHub 会拒绝建 PR（422 "No commits between ..."）。这不是故障，
+    // 翻成人话让用户知道「内容一致、无需重新上传」。
+    if (e instanceof GhError && e.status === 422 && /no commits/i.test(e.apiMessage)) {
+      throw new UploadMessage("uploadErrNoChange");
+    }
+    throw e;
+  }
 
   return { prUrl: pr.html_url, prNumber: pr.number, branch };
 }
