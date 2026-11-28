@@ -6,9 +6,9 @@
 > **本卡只做诊断与设计，不改任何源码。**
 
 ```text
-- 通道：slow（预判；实测留痕见 §7。批次 A 若单独成卡可落 fast，见 §7 注）
-- 写入范围：src/workshop/upload.ts, src/workshop/UploadDialog.tsx, src/workshop/i18n.ts, src/workshop/App.tsx, src/lib/useWorkshopPanel.ts, src/components/PanelHost.tsx, src-tauri/src/workshop.rs, tools/build-workshop-panel.mjs
-- 允许新增：tools/panel-meta.mjs, tests/workshopUploadFork.test.ts, tests/workshopPanelMeta.test.ts, docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md
+- 通道：slow（T02 实测 S7 规模 5 文件/1279 行；T03+T04 预判 S3 跨边界五桶。spec：`.spec/workshop-freshness/spec.md`，留痕见 §7）
+- 写入范围：src/workshop/upload.ts, src/workshop/UploadDialog.tsx, src/workshop/i18n.ts, src/workshop/App.tsx, src/lib/useWorkshopPanel.ts, src/components/PanelHost.tsx, src-tauri/src/workshop.rs, tools/build-workshop-panel.mjs, CHANGELOG-agent.md, STATE.md, docs/agents/rules/github-upload.md, tests/workshopFreshness.test.ts
+- 允许新增：tools/panel-meta.mjs, tests/workshopUploadFork.test.ts, tests/workshopPanelMeta.test.ts, docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md, .spec/workshop-freshness/spec.md
 - S8=否（顶格重试声明：未发生 fast lane 三件套连续失败后顶格重试）
 ```
 
@@ -358,8 +358,10 @@ graph LR
 
 | 批次 | 预判 | 理由 |
 |---|---|---|
-| T02 | **fast** 可能 | 4 文件（含 1 新增测试），只落在 `src/workshop` 一个模块桶 → 不命中 S3；不碰 `package.json`/`Cargo.toml`（S4）、不改命令签名/DTO（S5）、不碰权限/迁移字样（S6）、规模 < 10 文件且 < 500 行（S7） |
+| T02 | **预判 fast → 实测 slow（S7 规模 5 文件/1279 行）** | 预判依据：4 文件（含 1 新增测试），只落在 `src/workshop` 一个模块桶 → 不命中 S3；不碰 `package.json`/`Cargo.toml`（S4）、不改命令签名/DTO（S5）、不碰权限/迁移字样（S6）、规模 < 10 文件且 < 500 行（S7）。**估错点见下方归因** |
 | T03+T04 | **slow** | S3 命中：`src/workshop` + `src/lib` + `src/components` + `src-tauri/src` + `tools` 五桶且同时含 `src/*` 与 `src-tauri/*`；S5 需自查（`workshop.rs` 的 `#[tauri::command]` 签名一行不动才算没命中） |
+
+> **T02 预判失败的归因（留给下次估算用）**：`scripts/triage.sh` 的 S7 按**工作区账面体积**计 —— 未跟踪的**新增测试全文**（289 行）与**未跟踪的任务卡全文**（412 行）都计入规模，而卡片做 fast/slow 预判时习惯只数"代码改动行"。**结论：凡是"新写一个 fake-fetch 八态测试 + 同时改卡"的任务，一律按 slow 预算，不要按代码行数估。** 细节算术见 §7.1。
 
 ```text
 $ bash scripts/triage.sh --base HEAD --card docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md
@@ -406,7 +408,7 @@ $ bash scripts/triage.sh --base HEAD --card docs/agents/cards/2026-11-28-worksho
 
 结论：**越过阈值的是「新增测试 289 + 未跟踪的任务卡 412」，不是代码失控**。卡片把 fast 上限定成 <500 行时按 4 文件估，低估了三件事：5 个 i18n 键 ×9 语言 = 45 行、一个覆盖八态的 fake-fetch 测试 ≈ 290 行、Dialog 的引导条与自动续跑接线 ≈ 190 行。
 **拆卡也降不下来**：测试 289 + `upload.ts` 339 已 ≥ 500（S7 按工作区整体计，不按提交分批）。
-⇒ **判定项本身交主理人**：① 补 `.spec/workshop-upload-fork/spec.md` 走 slow（需人签）；② 认可「fast 工作量、slow 账面」放行；③ 退回重拆（按上面算术不成立）。
+⇒ **2026-11-28 已裁定：T02 走 slow lane**（主理人与用户确认；`slow（命中 S7 规模 5 文件/1279 行）` 原样留痕）。S7 是**账面规模**，拆 commit 只是把事实切碎、不改变实际风险，故**不拆 commit、不做假拆**；spec 由架构补、人签由主理人取，取到之前不开 T03/T04（它们同属这张 spec）。
 
 ```text
 $ pnpm i18n:check
@@ -495,10 +497,12 @@ $ node --test tests/workshopUploadFork.test.ts
 
 **已知偏离（如实留痕）**
 
-1. **判级 slow ≠ 预判 fast**，理由与算术见上，交主理人裁定。
-2. **`check-scope` 的三个留痕文件**：`CHANGELOG-agent.md` / `STATE.md` / `docs/agents/rules/github-upload.md` 不在本卡「写入范围」（§9 与本轮派单都要求写它们）。上面的 EXIT 0 是**仅代码改动**时的测量；写入留痕后 `check-scope` 会报这 3 个越界文件，属**已声明偏离**，干净修法是把这 3 条补进卡片「写入范围」。写入留痕后的原始输出：
+1. **判级 slow ≠ 预判 fast**，理由与算术见上；**2026-11-28 已裁定：T02 按 slow 记账**（主理人与用户确认；不拆 commit、不做假拆，spec 由架构补）。
+2. ~~**`check-scope` 的三个留痕文件不在「写入范围」**~~ → **2026-11-28 已闭合（主理人裁定补卡）**：三条路径已补进 §0「写入范围」，卡末留修订记录。
+   下面的 EXIT 1 是**修订前的测量**（保留作证据，不要拿它当现状）：
 
 ```text
+### 修订前的测量（写入范围未补，属已声明偏离）
 $ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base HEAD
 [check-scope] 范围内：5 个文件；范围外：3 个文件
 [check-scope] 越界文件清单：
@@ -508,7 +512,127 @@ $ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-confl
 [check-scope] 结论：任务整体打回（手册第四部分 ③：出现范围外文件 → 整个任务打回，不解释）
 EXIT 1
 ```
+
+```text
+### 修订后的测量（写入范围已补 3 条；2026-11-28 实测）
+
+# ① 整个 T02 改动集（8 文件）对照新范围 —— 这才是关键证据
+$ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base a776b42
+[check-scope] 提示：写入范围内的文件当前不存在（可能是「允许新增」以外的笔误）：tools/panel-meta.mjs
+[check-scope] 提示：写入范围内的文件当前不存在（可能是「允许新增」以外的笔误）：tests/workshopPanelMeta.test.ts
+[check-scope] 通过：8 个改动文件全部在写入范围内
+EXIT 0
+
+# ② 默认口径（--base HEAD）
+#    T02 代码已提交为 94418db，此刻工作区只剩本次「补卡」这一处改动，
+#    所以这条只能证明「补卡动作本身不越界」；证明改动集不越界的是上面 ①。
+$ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base HEAD
+[check-scope] 通过：1 个改动文件全部在写入范围内
+EXIT 0
+```
+
+   两条提示（`tools/panel-meta.mjs` / `tests/workshopPanelMeta.test.ts`）是 T04 的「允许新增」文件尚未创建，属预期噪音，不是越界。
 3. **保留了一个组合入口 `forkBase()`**（`ensureFork()` + `syncFork()` 的组合，返回 `ForkSync`）：`tests/workshopDelete.test.ts:91-100` 逐字断言 `async function forkBase` 存在且 `await forkBase(` 只有 1 处。为避免为改动既有断言（本卡硬约束）而保留该入口，同步/对齐逻辑仍只有一份。
+
+### 7.2 架构补件：spec 落地与 check-spec 原始输出（2026-11-28）
+
+slow lane ① 的 spec 已按用户定案落盘：**`.spec/workshop-freshness/spec.md`**（范围 = T02 已落地 + T03/T04 待做；方案 B 与 `AGGREGATE_PAT` 明确排除在外，见该 spec「范围边界」表）。
+
+```text
+$ bash scripts/check-spec.sh --spec .spec/workshop-freshness/spec.md --base HEAD
+[check-spec] spec：.spec/workshop-freshness/spec.md
+[check-spec] 比较基线：HEAD（今天 2026-11-28）
+[check-spec] 必填字段：9/9 已填
+[check-spec] 过期时间：2026-12-28
+[check-spec] 人签：用户（2026-11-28 会话确认："我签，按卡执行"——由主理人转记，待用户过目）
+[check-spec] 承重墙路径：17 条（来源 CODEOWNERS，已去 owner 列）
+[check-spec] 本次改动文件：2 个；其中触及承重墙：0 条
+[check-spec] 通过：spec 五条判定全过（字段齐全 / 未过期 / 人签有效 / 承重墙已声明）
+EXIT=0
+```
+
+**人签的性质**：这一行是主理人**转记**的用户原话（"我签，按卡执行"），不是代签；spec 里另设「人签的性质（转记，不是代签）」一节写明理由与撤回方式（改这一行 + 重跑 `check-spec.sh`），不得以"已经转记过"为由拒绝改写。
+
+**承重墙 0 命中的依据**（spec 内有全文，这里只留结论）：`CODEOWNERS` 是整路径精确匹配，`src/workshop/App.tsx`（面板独立产物入口）≠ `src/App.tsx`（LB-08，`--qb-radius` 写入点）；`src-tauri/src/workshop.rs` 不在 17 条之内；`tools/`、`tests/`、`src/workshop/`、`src/lib/`、`src/components/` 均不在清单内。
+
+```text
+$ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base HEAD
+[check-scope] 通过：2 个改动文件全部在写入范围内
+EXIT 0
+```
+
+---
+
+### 7.3 T03 / T04 判级与门禁原始输出（2026-11-28，工程师）
+
+> 本批按 slow lane 执行：spec `.spec/workshop-freshness/spec.md` 已落盘、`check-spec.sh` EXIT 0、人签已取（主理人转记用户原话）。
+> 两批各自单独跑 triage（先提交 T03、再量 T04），避免混成一个大 diff。
+
+#### T03 面板新鲜度 + 自更新节奏
+
+```text
+$ bash scripts/triage.sh --base HEAD --card docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md
+判级：slow（命中 S3 跨边界 .spec/workshop-freshness + src-tauri/src + src/components；S7 规模 9 文件/790 行；base=HEAD；rules=S-1.3）
+  - S3 跨边界 .spec/workshop-freshness + src-tauri/src + src/components
+  - S7 规模 9 文件/790 行
+  - 注：S8=否（任务卡声明，未触发顶格重试）
+  - 规模统计：9 文件/790 行（阈值 >10 文件或 >500 行）
+```
+
+与 §7 预判一致（slow：S3 五桶 + S7 规模），**不是新增的坏味道**：`.spec/` 那一条是 spec 本体进 diff 导致的（slow lane 的必然产物）。
+
+```text
+$ pnpm i18n:check
+OK
+
+$ pnpm build
+✓ built in 6.26s
+
+$ pnpm test
+# tests 539
+# pass 538
+# fail 0
+# skipped 1
+
+$ cd src-tauri && cargo check --locked --all-targets
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 36.45s
+（13 warnings 全为存量：revert_session / client / dirName 之类，本批新增代码 0 warning）
+
+$ cargo test --lib
+test result: ok. 336 passed; 0 failed; 16 ignored; 0 measured; 0 filtered out; finished in 1.23s
+（基线 336，未下降）
+
+$ node tools/check-silent-paths.mjs src-tauri/windows/installer.nsi
+结果：FAIL 0 · WARN 2 · PASS
+
+$ node tools/route-c.mjs --assert-on
+on
+
+$ node scripts/check-deps.mjs --base HEAD
+[check-deps] 无依赖清单/锁文件变化
+PASS
+
+$ node scripts/check-silent-errors.mjs --base HEAD
+存量未判定（本门禁只判新增行，存量清理需另开含源码范围的任务卡）
+PASS
+
+$ bash scripts/check-doc-freshness.sh
+[check-doc-freshness] 通过：检查 90 条路径引用，无失效引用
+
+$ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base HEAD
+[check-scope] 通过：9 个改动文件全部在写入范围内
+EXIT 0
+```
+
+**T03 关键改动**
+
+1. `src/workshop/App.tsx`：`Cache` 增 `generatedAt: number | null`（解析 `parseWorkshopIndexStrict` 已返回的 `generatedAt` → ms，落盘，命中缓存时一并上屏）；「更新于」改为 `ago(manifestSeconds(generatedAt, fetchedAt), locale)`。
+   **顺手修掉一个真 bug**：`ago()` 吃的是**秒**（在线页老口径），而这里传的一直是 `Date.now()` 的**毫秒** → `Math.floor(Date.now()/1000) - 毫秒` 恒为负 → `Math.max(0, …)` 恒 0 → 界面**永远**写「刚刚更新」。这正是 §2.2③ 那条「数据 78 分钟旧，界面写刚刚」的放大器。修法只在**调用点**换单位（`manifestSeconds`），`ago()` 函数体一个字未动（`tests/workshopFreshness.test.ts:104` 的逐字断言仍在）。
+2. 陈旧可见：`generatedAt` 超过 30 分钟时在标签后加一句（新增 i18n 键 `updatedStaleHint` ×9 语言）。
+3. `src-tauri/src/workshop.rs`：`PANEL_CHECK_TTL_SECS` 24h → **6h**，过期注释改写；新增 `PANEL_UPDATE_BUSY: AtomicBool` + `PanelUpdateGuard`（`Drop` 解锁），抢不到锁直接回 `checked:false` 且不写 `panelUpdateCheckedAt`。`PanelUpdateOutcome` 字段与 `#[tauri::command]` 签名一行未动（不碰 S5）。
+4. `src/lib/useWorkshopPanel.ts` 新增 `useWorkshopPanelAutoUpdate()`：首次 60s（避开 `src/App.tsx` 的 12s）、之后每小时；`updated` 时 `dispatchEvent("workshop-panel-changed")` + `toast.success(t("toast.pluginCenterUpdated"))`；失败 `console.warn`（非空 catch，不吞）。
+5. `src/components/PanelHost.tsx` 挂这个 hook（`PanelHost` 在 `src/App.tsx` 常驻，**LB-08 一行未动**）。
+6. `tests/workshopFreshness.test.ts` 补 2 条断言：`generatedAt` 优先于 `fetchedAt`（并禁止 `ago(fetchedAt, locale)` 这种写法回潮）、陈旧提示与 9 语言齐全。
 
 ---
 
@@ -540,5 +664,440 @@ EXIT 1
 - [x] 门禁原始输出全部贴回本卡（§7.1；G4/G5 因未改 Rust 未跑，已在该节声明）
 - [x] `CHANGELOG-agent.md` 追加一行；`STATE.md` 覆盖为当前状态
 - [x] 本次教训进对应规则「陷阱」段：`docs/agents/rules/github-upload.md` §8「已知坑」新增第 7 条（OAuth 令牌缺 `workflow` scope 时 fork 永远无法被程序同步；别再用「对齐 fork」的思路修上传冲突）
-- [ ] ⚠️ **判级未闭合**：`triage.sh` 判 `slow（S7 规模 5 文件/1279 行）`，与本卡 fast 预判不符 —— 待主理人裁定（补 spec 走 slow / 放行 / 重拆），详见 §7.1
-- [ ] ⚠️ **`check-scope` 留痕偏离**：`CHANGELOG-agent.md` / `STATE.md` / `docs/agents/rules/github-upload.md` 不在「写入范围」，建议补进本卡该行后重跑（§7.1 已知偏离第 2 条）
+- [x] ⚠️ **判级 = slow（已闭合）**：`triage.sh` 判 `slow（S7 规模 5 文件/1279 行）`，与本节 fast 预判不符 —— **已经主理人与用户确认，T02 按 slow lane 记账**，不拆 commit、不做假拆；spec 由架构补、人签由主理人取，取到前不开 T03/T04，详见 §7.1
+- [x] ⚠️ **`check-scope` 留痕范围（已闭合）**：`CHANGELOG-agent.md` / `STATE.md` / `docs/agents/rules/github-upload.md` 主理人裁定**补入 §0「写入范围」**，重跑已 `通过` + EXIT 0（原始输出见 §7.1，修订前那次 EXIT 1 保留为「修订前的测量」）
+- [x] 取舍留痕（防下一轮被当死代码删掉）：保留 `forkBase()` 只是 `ensureFork()` + `syncFork()` 的**组合入口**（返回 `ForkSync`），对齐逻辑只有 `syncFork()` 一份；保留原因 = `tests/workshopDelete.test.ts:91-100` 逐字断言 `async function forkBase` 存在且 `await forkBase(` 只 1 处，而本卡硬约束禁止为改绿灯去改既有断言（主理人 2026-11-28 同意此取舍）
+
+---
+
+2026-11-28 修订：补入 3 个留痕文件（主理人裁定；初版漏列，导致 check-scope 误判越界）
+2026-11-28 修订：补入 tests/workshopFreshness.test.ts（T03 要在其中补 generatedAt 断言；§5 的 T03 行早已列它，§0 漏列）
+
+---
+
+## 10. 附录 A｜方案 B 落地规格：`apply-upload.yml`（跨仓，可直接照抄）
+
+> 用户 2026-11-28 定案：**上传只上方案 B（零点击）**，方案 A（T02，已落地 `94418db`）降级为兜底。本节是 B 的**可实施规格**，落在 `706972745/Manager-Workshop`（**另一仓，本仓不代改**）。
+> B 只改"落地侧"，**客户端零改动**：作者仍然按 T02 的流程 fork → 建分支 → 开 PR，唯一区别是 PR 会被这个 workflow 直接落地并关闭，不再需要人点「Merge」。
+> 前置依赖：一个**能绕过 ruleset 的管理员 PAT**（与缺陷 2 用的是同一个 secret，见 §11）。
+
+### 10.1 一句话原理（为什么它天生没有冲突）
+
+落地 commit 的 `parent` **就是当下的 main**、`base_tree` **就是当下 main 的树**，插件目录的字节从 PR head 取。这是一次**重放（rebase）**而不是三方合并 —— 作者的 fork 落后 1 天还是 1 个月都不影响结果，`merge-base` 恒等于 base 树，**冲突在数学上不存在**。
+
+同时顺带修掉一个隐藏 bug：客户端在 fork 落后时用 `contents/plugins/<dir>?ref=<fork-sha>` 探测旧目录会 404 → 不删旧目录 → 旧版本多出来的文件残留（`src/workshop/upload.ts` 的覆盖逻辑依赖这次探测）。B 的删除是**在 registry 侧**做的，永远探得到。
+
+### 10.2 完整 YAML
+
+```yaml
+name: Apply upload PR (rebuild plugin dir on current main)
+
+# 为什么用 pull_request_target 而不是 pull_request：
+#   要在**有 secrets 的** base 仓上下文里跑，且**不 checkout fork 的代码**。
+# 安全铁律（违反即等于把仓库交给任何能开 PR 的人）：
+#   ① 绝不 checkout ref = head.sha；checkout 只取 base.sha；
+#   ② 绝不执行 fork 里的任何脚本/校验器；校验器只用 base 仓的 .github/scripts/；
+#   ③ fork 的内容只当**数据**读（raw 下载 → 跑我们自己的 validator）→ 从不执行。
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, ready_for_review]
+
+permissions:
+  contents: read         # GITHUB_TOKEN 只读 base 仓；写 main 一律走 PAT
+  pull-requests: write   # 评论 / 关 PR
+  issues: write          # PR 的 issue 面：打标签
+
+concurrency:
+  # 同一个 PR 串行；不同 PR 之间靠下面「force:false 的 CAS + 重算重试」兜住
+  group: apply-upload-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: |
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.fork == true &&
+      github.event.pull_request.draft == false &&
+      startsWith(github.event.pull_request.title, '[upload]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      REPO_FULL: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      FORK_FULL: ${{ github.event.pull_request.head.repo.full_name }}
+      FORK_PRIVATE: ${{ github.event.pull_request.head.repo.private }}
+      LOGIN: ${{ github.event.pull_request.user.login }}
+
+    steps:
+      # 只取 base 仓（可信），就地用作校验器的 --root
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: 读 → 校验 → 在 main 之上重建 → CAS 推送 → 评论并关闭
+        uses: actions/github-script@v7
+        env:
+          # 用于建 blob/tree/commit + PATCH refs/heads/main（必须是能绕 ruleset 的 admin 身份）
+          APPLY_TOKEN: ${{ secrets.AGGREGATE_PAT || github.token }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const { owner, repo } = context.repo;
+            const pr = Number(process.env.PR);
+            const pat = process.env.APPLY_TOKEN;
+            if (!pat) { core.setFailed('没有可用令牌'); return; }
+
+            // 统一用 fetch 打 PAT 的 REST 调用（不依赖任何额外 npm 包）
+            const api = async (method, p, body) => {
+              const res = await fetch(`https://api.github.com${p}`, {
+                method,
+                headers: {
+                  Authorization: `Bearer ${pat}`,
+                  Accept: 'application/vnd.github+json',
+                  'X-GitHub-Api-Version': '2022-11-28',
+                  ...(body ? { 'Content-Type': 'application/json' } : {}),
+                },
+                body: body ? JSON.stringify(body) : undefined,
+              });
+              const t = await res.text();
+              if (!res.ok) {
+                const err = new Error(`${res.status} ${t.slice(0, 300)}`);
+                err.status = res.status;
+                throw err;
+              }
+              return t ? JSON.parse(t) : null;
+            };
+
+            // 「跳过」= 不落地、不关 PR、留一句人话。绝不静默，也不 throw（避免整片红）
+            const skip = async (why, detail) => {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: pr,
+                body: `自动落地 **跳过**：${why}\n\n${detail || ''}\n\n> 维护者可手动合并；修好后再推一次会重新触发。`,
+              });
+              core.warning(`跳过：${why}`);
+            };
+            const closeWith = async (note, extra) => {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: pr, body: `${note}\n\n${extra || ''}`,
+              });
+              await github.rest.issues.addLabels({ owner, repo, issue_number: pr, labels: ['applied'] });
+              await github.rest.pulls.update({ owner, repo, pull_number: pr, state: 'closed' });
+            };
+
+            // ── 闸门①：fork 必须公开（下面用 raw 直读；细粒度 PAT 无权跨仓读 API）
+            if (process.env.FORK_PRIVATE === 'true') {
+              return skip('fork 是私有仓库，匿名读不到内容', '请把 fork 设为 public，或请维护者手工合并。');
+            }
+
+            // ── 闸门②：改动必须全部落在单个 plugins/<id>__<作者>/ 下
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: pr, per_page: 100,
+            });
+            if (files.length === 0) return skip('PR 没有任何文件改动');
+            if (files.some((f) => f.status === 'renamed')) {
+              return skip('PR 含重命名（客户端不会产生这种改动）', '重命名无法判定归属，留给人合并。');
+            }
+            const live = files.filter((f) => f.status !== 'removed');
+            if (live.length === 0) return skip('PR 只有删除，没有新增内容');
+
+            const dirs = new Set();
+            for (const f of live) {
+              if (!f.filename.startsWith('plugins/')) {
+                return skip(`PR 改到了 \`plugins/\` 之外：\`${f.filename}\``, '只允许上传插件目录。');
+              }
+              if (f.filename.includes('..') || f.filename.includes('\\')) {
+                return skip(`非法路径：\`${f.filename}\``);
+              }
+              dirs.add(f.filename.split('/')[1]);
+            }
+            if (dirs.size !== 1) {
+              return skip(
+                `一次落地只支持 1 个插件目录，本 PR 有 ${dirs.size} 个：${[...dirs].join(', ')}`,
+                '批量上传请分成多个 PR（客户端当前就是「一 PR 一组目录」，出现多个说明被改过）。',
+              );
+            }
+            const dir = [...dirs][0];
+            if (!/^[A-Za-z0-9._-]+$/.test(dir) || !dir.includes('__')) {
+              return skip(`目录名不合规：\`${dir}\``);
+            }
+
+            // ── 闸门③：署名归属（与 takedown.yml 同口径，忽略大小写）
+            const author = dir.slice(dir.lastIndexOf('__') + 2);
+            const login = process.env.LOGIN;
+            const anonymous = author.startsWith('anonymous-');
+            if (!anonymous && author.toLowerCase() !== login.toLowerCase()) {
+              return skip(
+                `署名不是 PR 作者本人（\`${dir}\` 的作者是 **${author}**，PR 由 @${login} 发出）`,
+                '非上传者不可替别人迭代（DECISIONS.md §3-5）。',
+              );
+            }
+            if (anonymous) {
+              return skip('匿名署名的上传需人工合并', '`plugins/<id>__anonymous-xxxx` 无法校验归属。');
+            }
+
+            // ── 闸门④：体积（与客户端 MAX_FILE_BYTES / MAX_PLUGIN_BYTES 对齐）
+            const MAX_FILE = 10 * 1024 * 1024, MAX_ALL = 20 * 1024 * 1024;
+            let total = 0;
+            for (const f of live) {
+              if (f.size > MAX_FILE) return skip(`文件过大：\`${f.filename}\`（${f.size} 字节）`);
+              total += f.size;
+            }
+            if (total > MAX_ALL) return skip(`插件包总体积 ${total} 字节超过 20MB`);
+
+            // ── 读内容：raw（fork 公开，匿名可读），边读边落到 **本 runner 的 base 检出**里
+            //    校验器直接看「合并之后的 registry」，不用另造一棵假树
+            fs.rmSync(path.join('plugins', dir), { recursive: true, force: true });
+            const rawBase = `https://raw.githubusercontent.com/${process.env.FORK_FULL}/${process.env.HEAD_SHA}`;
+            const payload = [];
+            for (const f of live) {
+              const rel = f.filename.slice(`plugins/${dir}/`.length);
+              if (!rel || rel.split('/').some((s) => s === '' || s === '.' || s === '..')) {
+                return skip(`非法相对路径：\`${f.filename}\``);
+              }
+              const url = `${rawBase}/${f.filename.split('/').map(encodeURIComponent).join('/')}`;
+              const res = await fetch(url);
+              if (!res.ok) return skip(`下载失败：\`${f.filename}\` → HTTP ${res.status}`);
+              const buf = Buffer.from(await res.arrayBuffer());
+              if (buf.length !== f.size) {
+                return skip(`大小不符：\`${f.filename}\`（PR 记 ${f.size}，实得 ${buf.length}）`);
+              }
+              const dest = path.join('plugins', dir, rel);
+              fs.mkdirSync(path.dirname(dest), { recursive: true });
+              fs.writeFileSync(dest, buf);
+              payload.push({ path: `plugins/${dir}/${rel}`, sha: f.sha, content: buf });
+            }
+
+            // ── 闸门⑤：跑 **base 仓自己的**校验器（唯一权威，与 CI 同一套规则）
+            let out = '';
+            const code = await exec.exec('python3', ['.github/scripts/validate_plugins.py', '--root', '.'], {
+              ignoreReturnCode: true,
+              listeners: { stdout: (d) => (out += d.toString()), stderr: (d) => (out += d.toString()) },
+            });
+            if (code !== 0) {
+              return skip('校验器不通过（`.github/scripts/validate_plugins.py`）', out.slice(-3000));
+            }
+
+            // ── 写：blob 只建一次（内容寻址，sha 稳定）；之后 CAS 循环里重算 tree/commit
+            const blobs = [];
+            for (const p of payload) {
+              const b = await api('POST', `/repos/${owner}/${repo}/git/blobs`, {
+                content: p.content.toString('base64'), encoding: 'base64',
+              });
+              if (b.sha !== p.sha) {
+                return skip(`blob sha 与 PR 记录不符：\`${p.path}\``, `PR 记 \`${p.sha}\`，上传后 \`${b.sha}\`。内容在中间环节被改过，落地即等于换了包。`);
+              }
+              blobs.push({ path: p.path, mode: '100644', type: 'blob', sha: b.sha });
+            }
+
+            const title = (await github.rest.pulls.get({ owner, repo, pull_number: pr })).data.title;
+            let landed = null, lastErr = '';
+            for (let attempt = 1; attempt <= 3 && !landed; attempt++) {
+              const mainSha = (await api('GET', `/repos/${owner}/${repo}/git/ref/heads/main`)).object.sha;
+              const mainTree = (await api('GET', `/repos/${owner}/${repo}/git/commits/${mainSha}`)).tree.sha;
+
+              const hasOld = await api('GET', `/repos/${owner}/${repo}/contents/plugins/${dir}?ref=${mainSha}`)
+                .then(() => true)
+                .catch((e) => { if (e.status === 404) return false; throw e; });
+
+              let baseTree = mainTree;
+              if (hasOld) {
+                // 分两次请求：同一请求里「删目录 + 加同路径文件」的顺序 GitHub 没有承诺
+                const cleared = await api('POST', `/repos/${owner}/${repo}/git/trees`, {
+                  base_tree: mainTree,
+                  tree: [{ path: `plugins/${dir}`, mode: '040000', type: 'tree', sha: null }],
+                });
+                baseTree = cleared.sha;
+              }
+              const newTree = await api('POST', `/repos/${owner}/${repo}/git/trees`, { base_tree: baseTree, tree: blobs });
+
+              if (newTree.sha === mainTree) {
+                return closeWith(`这次改动与 \`main\` 上的 \`plugins/${dir}\` **逐字节相同**，无需落地。`);
+              }
+
+              const commit = await api('POST', `/repos/${owner}/${repo}/git/commits`, {
+                message: `${title}\n\n由 apply-upload.yml 在 main（${mainSha.slice(0, 7)}）之上重建 \`plugins/${dir}\` 后落地（原 PR #${pr}）。`,
+                tree: newTree.sha,
+                parents: [mainSha],
+              });
+
+              try {
+                await api('PATCH', `/repos/${owner}/${repo}/git/refs/heads/main`, { sha: commit.sha, force: false });
+                landed = commit.sha;
+              } catch (e) {
+                lastErr = `${e.status}`;
+                if (e.status !== 422 && e.status !== 409) {
+                  return skip('推送 main 失败（多半是 PAT 不能绕 ruleset）', lastErr + ' ' + e.message);
+                }
+                core.warning(`第 ${attempt} 次与 main 抢写冲突（${e.status}），重读 main 重算`);
+                await new Promise((r) => setTimeout(r, 1200 * attempt));
+              }
+            }
+            if (!landed) {
+              return skip('连续 3 次 CAS 冲突（main 一直被别人推进）', '重推一次 PR 会重新触发，不影响已合并的内容。');
+            }
+
+            return closeWith(
+              `已按当前 \`main\` 重建并落地 \`plugins/${dir}\`：commit \`${landed}\``,
+              [
+                `- 依据：PR head \`${process.env.HEAD_SHA.slice(0, 7)}\` 的 ${payload.length} 个文件`,
+                `- 方式：以 \`main\` 为父提交重建该目录（**不是 merge**，fork 落后也不会冲突）`,
+                `- 完整性：${payload.length} 个 blob 的 sha 与 PR 记录逐一相符`,
+                '',
+                '> 清单（index.json / by-app）由 aggregate.yml 随后重算；本 PR 关闭而非合并，历史里没有 merge commit。',
+              ].join('\n'),
+            );
+```
+
+**写这段 YAML 时踩过的四个坑（照抄前先看，都是真会炸的）**
+
+1. **不能用 `require('@octokit/rest')` 另建客户端**：`actions/github-script` 只保证暴露 `github` / `octokit` / `exec` / `io`，不保证能 `require` 到某个 Octokit 包。写操作要换 PAT，最稳的做法是**用 `fetch` 直接打 REST**（上面 `api()` 就是这么来的，零依赖）。
+2. **不能用 `github.rest.*` 的 SHA 校验替代 blob 复核**：`pulls.listFiles` 给的 `f.sha` 是 **fork 里那份 blob** 的 sha；同样字节在 base 仓建出来的 sha 必须与之相同 —— 这一步顺带证明了"raw 下载没被中间层（加速器 / CDN）换过内容"，是本 workflow 唯一的完整性证据，别删。
+3. **`issues.addLabels` 要 `issues: write`**：只给 `pull-requests: write` 会在打标签时 403。
+4. **CAS 重试必须"重读 main 再重算"**：`force:false` 被拒后再拿同一个 commit 反复推永远失败（它的 parent 已经过期）。上面把 blob 建一次、tree/commit 放进循环里重算，才是真重试。
+
+### 10.3 与现有 `auto-merge.yml` 的关系（双写风险）
+
+`auto-merge.yml` 监听 `Validate plugin PRs` 的 `workflow_run: completed`，对「改动全在 `plugins/` + 来自 fork + 非 draft」的 PR 直接 squash merge。**B 与它同时存在会双写**：
+
+| 竞态 | 后果 |
+|---|---|
+| `auto-merge` 先合 | PR 变 merged；B 若已在跑，它基于旧 main 造的 commit 会被 `force:false` 拒（422）→ 无副作用 |
+| B 先落地 | PR 被 closed，`auto-merge` 尝试 merge 一个已关 PR → 405，workflow 变红（噪音） |
+| 几乎同时 | B 落地 + `auto-merge` 合上一个**内容已落地**的 PR → 多一个空 merge commit（历史脏，内容对） |
+
+**结论：启用 B 必须给 `auto-merge.yml` 加一道闸门**（不删文件 —— 它还负责非 `[upload]` 的插件 PR）。精确补丁（插在 `const { data: pr } = await github.rest.pulls.get(...)` 之后、`if (pr.merged)` 之前即可，下面给它整段）：
+
+```javascript
+            // ★ 2026-11-28 新增：`[upload]` 开头的 PR 交给 apply-upload.yml 落地（重建），
+            //   本 workflow 不再 squash-merge —— 否则两个 workflow 会各写一次 main。
+            if (pr.title.startsWith('[upload]')) {
+              core.info(`#${number} is an [upload] PR — handled by apply-upload.yml`);
+              return;
+            }
+            // 兜底：万一 B 已落地并打了标签（PR 已 closed，正常走不到这里，防竞态）
+            if ((pr.labels || []).some((l) => l.name === 'applied')) {
+              core.info(`#${number} already applied by apply-upload.yml`);
+              return;
+            }
+```
+
+判定用 **PR 标题**而不是分支名前缀：标题是客户端的 `[upload] ...` 契约（`src/workshop/upload.ts` 的 `title` 就是 `[upload] <name> v<ver> by <login>`），分支名虽然也是 `upload/...`，但那是实现细节，将来可能改。用标签做兜底但不做主判据 —— 标签是 B 自己写的，B 没跑成时标签不存在。
+
+### 10.4 回滚
+
+**删 `apply-upload.yml` 就是回滚**：上传 PR 立刻回到 T02（方案 A）的行为 —— 客户端开 PR、`auto-merge.yml` 或维护者合并。客户端**零改动、零发版**。
+- 已在跑的一半（blob/tree/commit 已建但 ref 没推）→ 不可达对象，GitHub gc 回收，无残留。
+- 已落地但 PR 还没关的 → 内容已在 main，重跑一次会走到「逐字节相同」分支自动收尾。
+- 若要保留 B 但临时停：把 `on:` 改成只有 `workflow_dispatch`（一行），比删文件更容易恢复。
+
+### 10.5 可机械验证的验收脚本
+
+`Manager-Workshop` 里存 `tools/verify-apply-upload.sh`（**跨仓新增，需维护者授权**），合并一个「fork 明显落后」的 PR 后跑：
+
+```bash
+#!/usr/bin/env bash
+# 用法：bash tools/verify-apply-upload.sh <PR号> <插件目录名>
+# 断言 4 条，任一不满足 → exit 1
+set -uo pipefail
+PR="$1"; DIR="$2"
+R="706972745/Manager-Workshop"
+FORK=$(gh api "repos/$R/pulls/$PR" --jq .head.repo.full_name)
+HEAD_SHA=$(gh api "repos/$R/pulls/$PR" --jq .head.sha)
+STATE=$(gh api "repos/$R/pulls/$PR" --jq .state)
+MAIN=$(gh api "repos/$R/git/ref/heads/main" --jq .object.sha)
+
+fail=0
+chk() { if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  FAIL $1（期望 $3，实得 $2）"; fail=1; fi; }
+
+echo "== ① 没有 merge commit（落地方式必须是重建，不是 merge）"
+PARENTS=$(gh api "repos/$R/git/commits/$MAIN" --jq '.parents | length')
+chk "main HEAD 只有 1 个父提交" "$PARENTS" "1"
+MSG=$(gh api "repos/$R/git/commits/$MAIN" --jq .message)
+case "$MSG" in "Merge pull request"*) echo "  FAIL HEAD 是 merge commit：$MSG"; fail=1;; *) echo "  ok   头部提交不是 Merge pull request";; esac
+
+echo "== ② 逐字节一致（用 git blob sha 比对，比哈希更快也更硬）"
+gh api "repos/$FORK/git/trees/$HEAD_SHA?recursive=1" \
+  --jq "[.tree[] | select(.type==\"blob\" and (.path|startswith(\"plugins/$DIR/\")))
+         | {p:.path, s:.sha}] | sort_by(.p) | .[] | \"\(.p) \(.s)\"" > /tmp/from_pr.txt
+gh api "repos/$R/contents/plugins/$DIR?ref=$MAIN" \
+  --jq ".[] | select(.type==\"file\") | {p:.path, s:.sha} | \"\(.p) \(.s)\"" | sort > /tmp/from_main.txt
+sort /tmp/from_pr.txt > /tmp/from_pr.sorted
+if diff -u /tmp/from_pr.sorted /tmp/from_main.txt > /tmp/d.txt; then
+  echo "  ok   $(wc -l < /tmp/from_main.txt) 个文件的 path+blob sha 完全一致"
+else
+  echo "  FAIL 文件清单/内容不一致："; sed -n '1,20p' /tmp/d.txt; fail=1
+fi
+
+echo "== ③ 旧版本多余的文件没有残留（只比 PR 里的文件，多出来的就是残留）"
+EXTRA=$(comm -13 /tmp/from_pr.sorted /tmp/from_main.txt | wc -l)
+chk "main 上没有 PR 之外的文件" "$EXTRA" "0"
+
+echo "== ④ PR 已关闭并打上 applied"
+chk "PR 状态" "$STATE" "closed"
+LBL=$(gh api "repos/$R/issues/$PR/labels" --jq '[.[].name] | join(",")')
+case "$LBL" in *applied*) echo "  ok   标签 applied 在";; *) echo "  FAIL 缺 applied 标签（实得 [$LBL]）"; fail=1;; esac
+
+echo
+[ "$fail" -eq 0 ] && echo "全部通过" || echo "有断言失败"
+exit "$fail"
+```
+
+**这个脚本能证明的三件事**（对应 §10.1 的承诺）：
+
+1. `parents == 1` + 头部提交不是 `Merge pull request` ⇒ 落地走的是「重建」而非「合并」；
+2. `path + blob sha` 一一对应 ⇒ 内容与 PR head **逐字节**相同（git blob sha 是内容哈希，比 `sha256sum` 更省事）；
+3. `comm -13` 为空 ⇒ 覆盖更新时**旧版本多出来的文件没有残留**（这是 fork 落后场景下老实现的一处隐藏 bug）。
+
+### 10.6 已知限制（写清，别假装没有）
+
+| 限制 | 影响 | 缓解 |
+|---|---|---|
+| 一次只落地 1 个插件目录 | 客户端的**批量上传**（一个 PR 多个目录）会被跳过 | 客户端批量上传本就把多个目录放进一个 PR；要么接受"批量走人工合并"，要么后续给 B 加多目录循环（`dirs` 遍历即可，其余逻辑不变） |
+| 依赖 `pulls.listFiles`（PR 改动清单） | 单 PR 文件数上限 3000 | 插件 20MB 上限内不会触到 |
+| 依赖 fork 是 public | 私有 fork 无法匿名 raw 读 | 闸门②直接跳过并留言；GitHub 上 fork 默认 public |
+| **匿名署名**（`plugins/<id>__anonymous-xxxx`）一律不自动落地 | 匿名通道仍要人点合并 | 有意为之：归属无法校验时不能替别人迭代（`DECISIONS.md` §3-5）。客户端实名上传是主路径 |
+| `pull_request_target` 是高危触发器 | 一旦有人往 workflow 里加 `checkout head.sha` 就是供应链漏洞 | 文件顶部把三条铁律写成注释；评审这条 workflow 时**只看有没有 checkout/call fork 代码** |
+
+---
+
+## 11. 附录 B｜`AGGREGATE_PAT` 的最小权限与验证方法（决策 2：用户自己修）
+
+架构侧不碰 secrets，这里只写清「要什么、怎么验」。
+
+**需要的权限（细粒度 PAT，不要经典 PAT）**
+
+| 项 | 值 | 备注 |
+|---|---|---|
+| Repository access | 只选 `706972745/Manager-Workshop` | 不要给"所有仓库" |
+| Contents | **Read and write** | 建 blob/tree/commit、`PATCH refs/heads/main`、`gh release upload` |
+| Pull requests | **Read and write** | 评论 / 打标签 / 关 PR（`apply-upload.yml`） |
+| Workflows | **不需要** | 这个 PAT 只推 `plugins/`、`index.json`、`by-app/`，**不碰** `.github/workflows/*`，所以不需要它（也不需要给作者们的 OAuth 令牌加） |
+| 身份 | **必须是仓库 admin（或 ruleset bypass 名单内的人）** | 关键项：只有 admin 才命中 ruleset 的 `Repository admin` bypass；普通 write 身份会被 required-PR 拦 |
+
+**验证方法（三步，全部可机械判定）**
+
+1. **先合并一直在挂的 #47**（`chore(index): 重生成 index.json 与 by-app 切片`），把积压清掉。
+2. **触发一次聚合**：随便推一次 `plugins/**`（或跑 `workflow_dispatch`）。
+3. **看 `git log` 的形状**（这一条就能判定 PAT 是否生效）：
+
+```bash
+gh api repos/706972745/Manager-Workshop/commits --jq '.[0:3][] | "\(.sha[0:7]) \(.commit.message | split("\n")[0])"'
+# ✅ PAT 生效：出现 bot 的**直接提交**
+#    e3c1a09 chore(index): 由 aggregate_index.py 重生成（含 by-app 切片）
+# ❌ PAT 未生效：出现 PR 合并提交（说明又降级成"等人点"）
+#    1a2b3c4 Merge pull request #48 from 706972745/chore/index-20261128-...
+```
+
+4. 反证「能绕 ruleset」：上面第 3 步出现直接提交 **就是** bypass 生效的证据（非 bypass 身份一定被 required-PR 拒，`aggregate.yml` 顶部注释已写明）。若仍出现 `::warning::AGGREGATE_PAT 推送失败`，去 run 日志看具体是 401（令牌失效/无本仓权限）还是 403（身份不是 admin）。
+
+**同一个 secret 同时喂两处**：`aggregate.yml`（缺陷 2 的清单落地）与 `apply-upload.yml`（缺陷 1 的零点击落地）。所以**这个 secret 是 B 与缺陷 2 的共同前置** —— 修一处，两处都活。
+
+---
+
+2026-11-28 修订（第二轮）：① §7 预判改「fast → 实测 slow（S7）」并补归因；② 新增 §10「方案 B（apply-upload.yml）落地规格」与 §11「AGGREGATE_PAT 最小权限与验证」；③ §0 允许新增补 `.spec/workshop-freshness/spec.md`。

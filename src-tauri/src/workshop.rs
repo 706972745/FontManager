@@ -643,9 +643,32 @@ pub async fn workshop_panel_download(app: AppHandle) -> Result<PanelStatus, Stri
     Ok(panel_status())
 }
 
-/// 自动更新时最多两天查一次面板元数据。元数据只有一百多字节，
-/// 但常驻型软件开好几天，按「每次启动都查」算下来就是每天十几次 —— 没必要。
-const PANEL_CHECK_TTL_SECS: u64 = 24 * 3600;
+/// 自动更新时最多 6 小时查一次面板元数据。
+///
+/// 2026-11-28 由 24 小时改小。旧口径的注释写着「最多两天查一次」，与常量本身已经
+/// 互相打脸；更关键的是它组合上「进程内只查一次」的调用方式，把「新面板什么时候装上」
+/// 变成了「等过一天**并且**重启过」。元数据只有一百多字节，一天 4 次请求对 GitHub
+/// 匿名限流（60 次/小时/IP）可忽略 —— 换 6 小时内必定有机会装上。
+const PANEL_CHECK_TTL_SECS: u64 = 6 * 3600;
+
+/// 面板自动更新是否正在跑（in-flight 互斥）。
+///
+/// 2026-11-28 起有**两个**调用者：`src/App.tsx` 启动后 12 秒那次（LB-08，不动）和
+/// `PanelHost` 挂的每小时 hook。两次撞在一起会同时下载同一个 zip、同时解包同一目录，
+/// 轻则白下载一遍，重则一边写一边读。抢不到锁的那次直接回 `checked:false`，
+/// 且**不写** `panelUpdateCheckedAt`——该不该查下次，让真正跑了的那次说了算。
+static PANEL_UPDATE_BUSY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// 抢到锁之后的解铃人：函数里任何 `return`（TTL 命中 / 取元数据失败 / 装失败）
+/// 都会走到 `Drop`，不会留下一个永远为 `true` 的锁把自动更新彻底卡死。
+struct PanelUpdateGuard;
+
+impl Drop for PanelUpdateGuard {
+    fn drop(&mut self) {
+        PANEL_UPDATE_BUSY.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -659,7 +682,7 @@ fn unix_now() -> u64 {
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelUpdateOutcome {
-    /// 这次是否真的联网查了（关掉开关 / 面板没装 / 24 小时内查过 → false）
+    /// 这次是否真的联网查了（关掉开关 / 面板没装 / 6 小时内查过 / 已有一份在跑 → false）
     pub checked: bool,
     /// 是否装了新版本
     pub updated: bool,
@@ -682,8 +705,9 @@ pub struct PanelUpdateOutcome {
 /// 四条闸门（与 `check_update` 同一套口径，缺一条就变成骚扰或偷偷联网）：
 ///   ① `pluginCenterAutoUpdate === false` → 一次都不查；
 ///   ② 面板**没装** → 不查也不自动装（用户明确选择过不装，不能替他改主意）；
-///   ③ 24 小时内查过 → 跳过（GitHub 匿名 60 次/小时/IP）；
+///   ③ 6 小时内查过 → 跳过（GitHub 匿名 60 次/小时/IP）；
 ///   ④ 失败一律静默：断网、限流、仓库改名都是常态，自动更新不该制造错误弹窗。
+/// 另有第五条**互斥**（不是闸门）：同一时刻只允许一次在跑，见 `PANEL_UPDATE_BUSY`。
 #[tauri::command]
 pub async fn workshop_panel_autoupdate(app: AppHandle) -> Result<PanelUpdateOutcome, String> {
     let auto = !matches!(prefs_value("pluginCenterAutoUpdate"), Some(Value::Bool(false)));
@@ -705,6 +729,20 @@ pub async fn workshop_panel_autoupdate(app: AppHandle) -> Result<PanelUpdateOutc
             return Ok(out);
         }
     }
+    // in-flight 互斥：另一个调用者已经在查/在装，这次直接收工（`checked:false`，
+    // 也不写 `panelUpdateCheckedAt`）。`_guard` 负责所有提前 return 的解锁。
+    if PANEL_UPDATE_BUSY
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .is_err()
+    {
+        return Ok(out);
+    }
+    let _guard = PanelUpdateGuard;
     out.checked = true;
 
     let meta = match fetch_panel_meta().await {

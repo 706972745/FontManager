@@ -103,3 +103,52 @@ test("文案：待生效标签与「刚刚更新」九套语言齐全", () => {
   const app = read("src/workshop/App.tsx");
   assert.match(app, /if \(secs < 45\) return panelT\(locale, "updatedJustNow"\)/);
 });
+
+/**
+ * 缺陷 2 的放大器（2026-11-28）：**面板把本机拉取时间当「更新于」显示**。
+ *
+ * `by-app/fm.json` 的 `generatedAt` 由仓库里的聚合脚本写，而聚合要等人合并
+ * `chore(index):` PR 才落地（实测停过 78 分钟）；`fetchedAt` 只说明我们几点拉的。
+ * 拿 fetchedAt 上屏 → 数据 78 分钟旧，界面写「刚刚」。所以「更新于」必须优先用
+ * `generatedAt`，拿不到（老缓存 / 坏数据）才回落 `fetchedAt`，且**不许报错**。
+ */
+test("「更新于」以清单生成时间为准，缺失才回落本机拉取时间", () => {
+  const app = read("src/workshop/App.tsx");
+
+  // ① 解析 → 落盘 → 上屏，三处都要有 generatedAt
+  assert.match(app, /generatedAt: number \| null;/, "Cache 要有 generatedAt 字段");
+  assert.match(
+    app,
+    /generatedAt: typeof v\.generatedAt === "number" \? v\.generatedAt : null/,
+    "老缓存没有该字段 → null（向后兼容，不许当成坏缓存丢掉）",
+  );
+  assert.match(app, /generatedAt: manifestTime\(index\.generatedAt\)/, "网络回来的清单要解析成 ms");
+  assert.match(app, /generatedAt: c\.generatedAt/, "落盘要一起存");
+  assert.match(app, /setGeneratedAt\(hit\.generatedAt\)/, "缓存命中也要把生成时间带上屏");
+
+  // ② 上屏优先 generatedAt（`ago()` 吃秒，所以统一在 manifestSeconds 里换单位）
+  assert.match(
+    app,
+    /ago\(manifestSeconds\(generatedAt, fetchedAt\), locale\)/,
+    "「更新于」必须先看清单生成时间",
+  );
+  assert.equal(
+    /ago\(fetchedAt, locale\)/.test(app),
+    false,
+    "直接拿 fetchedAt 上屏 = 界面永远写「刚刚」（缺陷 2 的放大器）",
+  );
+  assert.match(app, /return Math\.floor\(\(generatedAt \?\? fetchedAt\) \/ 1000\);/, "回落逻辑就一行");
+
+  // ③ 坏数据不报错：解析不出来返回 null，界面回落 fetchedAt
+  assert.match(app, /return Number\.isFinite\(ms\) \? ms : null;/);
+});
+
+test("清单陈旧不再装没事：超过 30 分钟给一句提示（九套语言齐全）", () => {
+  const app = read("src/workshop/App.tsx");
+  assert.match(app, /const STALE_HINT_MS = 30 \* 60_000;/);
+  assert.match(app, /Date\.now\(\) - generatedAt > STALE_HINT_MS/);
+  assert.match(app, /t\("updatedStaleHint"\)/);
+
+  const i18n = read("src/workshop/i18n.ts");
+  assert.equal((i18n.match(/"updatedStaleHint"/g) ?? []).length, 9, "要九套语言");
+});

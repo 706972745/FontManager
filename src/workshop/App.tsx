@@ -59,9 +59,43 @@ const RUNTIME_FILTERS = ["python", "node", "none"] as const;
 /** 缓存有效期（毫秒）：与在线页一致，1 分钟内不重复拉 */
 const CACHE_TTL_MS = 60_000;
 
+/**
+ * 清单超过这个时长没被重算，就在「更新于」后面加一句提示。
+ *
+ * 30 分钟是「聚合明显没跟上」的分界：正常情况下作者合并后 1~2 分钟内就重算完
+ * （见 `aggregate.yml`），拖到半小时只可能是仓库里那个 `chore(index):` PR 没人合。
+ */
+const STALE_HINT_MS = 30 * 60_000;
+
+/**
+ * 「更新于」显示的是**清单自身的生成时间**，不是本机拉取时间。
+ *
+ * 两者差得很远：`by-app/fm.json` 的 `generatedAt` 由仓库里的聚合脚本写，而聚合要等
+ * `chore(index):` PR 被合并才落地（实测停过 78 分钟）；`fetchedAt` 只说明我们几点拉的，
+ * 永远是「刚刚」。拿 fetchedAt 上屏，等于把「清单陈旧」这件事藏起来 —— 用户看到的是
+ * 「刚刚更新」却装到 404。
+ *
+ * `ago()` 吃的是**秒**（在线页的老口径），两个时间戳都在这里统一换成秒再传进去。
+ */
+function manifestSeconds(generatedAt: number | null, fetchedAt: number): number {
+  return Math.floor((generatedAt ?? fetchedAt) / 1000);
+}
+
+/** `generatedAt`（UTC 字符串）→ ms；解析不出来就当没有，回落本机拉取时间（老数据不白屏） */
+function manifestTime(iso: string | null): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 interface Cache {
   entries: WorkshopEntry[];
   fetchedAt: number;
+  /**
+   * 清单自身的生成时间（ms）。老缓存（本版之前写下的）没有这个字段 → `null`，
+   * 此时「更新于」回落到 `fetchedAt`，行为与本版之前一致。
+   */
+  generatedAt: number | null;
 }
 let cache: Cache | null = null;
 
@@ -98,6 +132,8 @@ function persistedCache(): Cache | null {
             (e) => !!e && typeof e.id === "string" && isPluginId(e.id),
           ),
           fetchedAt: v.fetchedAt,
+          // 老缓存没这个字段（本版之前写下的）→ null，界面上回落 fetchedAt
+          generatedAt: typeof v.generatedAt === "number" ? v.generatedAt : null,
         };
       }
     }
@@ -109,7 +145,11 @@ function persistedCache(): Cache | null {
 
 function savePersistedCache(c: Cache) {
   try {
-    const payload = JSON.stringify({ entries: c.entries, fetchedAt: c.fetchedAt });
+    const payload = JSON.stringify({
+      entries: c.entries,
+      fetchedAt: c.fetchedAt,
+      generatedAt: c.generatedAt,
+    });
     if (payload.length > INDEX_CACHE_MAX_CHARS) return;
     localStorage.setItem(INDEX_CACHE_KEY, payload);
   } catch {
@@ -282,6 +322,10 @@ export function WorkshopPanel() {
   const [fetchedAt, setFetchedAt] = useState<number | null>(
     () => persistedCache()?.fetchedAt ?? null,
   );
+  /** 清单自身的生成时间（ms）；`null` = 这份清单没有/读不出 generatedAt，回落 fetchedAt */
+  const [generatedAt, setGeneratedAt] = useState<number | null>(
+    () => persistedCache()?.generatedAt ?? null,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -362,6 +406,7 @@ export function WorkshopPanel() {
         cache = hit;
         setEntries(hit.entries);
         setFetchedAt(hit.fetchedAt);
+        setGeneratedAt(hit.generatedAt);
         return hit.entries;
       }
     }
@@ -372,13 +417,19 @@ export function WorkshopPanel() {
       // 的还是旧清单，看起来就是「刷新按钮没用」。
       const text = await fetchIndexText({ fresh: force });
       const index = parseWorkshopIndexStrict(text);
-      const next: Cache = { entries: index.entries, fetchedAt: Date.now() };
+      const next: Cache = {
+        entries: index.entries,
+        fetchedAt: Date.now(),
+        // 清单自己的时间戳（UTC ISO → ms）；解析不出来就 null，界面回落本机拉取时间
+        generatedAt: manifestTime(index.generatedAt),
+      };
       cache = next;
       savePersistedCache(next);
       // 再往主程序的数据目录写一份（跨窗口/跨重启都在）—— 尽力而为，失败不影响本次
       void panelApi.setIndexCache(next.entries, next.fetchedAt).catch(() => {});
       setEntries(next.entries);
       setFetchedAt(next.fetchedAt);
+      setGeneratedAt(next.generatedAt);
       // 新清单里已经没有的「待生效」标记可以收工了（它真的下架了）
       setRemoved((prev) => {
         const ids = Object.keys(prev);
@@ -482,11 +533,15 @@ export function WorkshopPanel() {
             const restored: Cache = {
               entries: c.entries as WorkshopEntry[],
               fetchedAt: typeof c.fetchedAt === "number" ? c.fetchedAt : 0,
+              // 主程序那份缓存只有 entries + fetchedAt（不扩 IPC 契约）：生成时间未知
+              // → null，界面回落 fetchedAt；等下一轮网络回来就有了
+              generatedAt: null,
             };
             cache = restored;
             savePersistedCache(restored);
             setEntries(restored.entries);
             setFetchedAt(restored.fetchedAt);
+            setGeneratedAt(restored.generatedAt);
           }
         } catch {
           // 老版本主程序没有这个端点：当作没有缓存，走网络
@@ -877,7 +932,13 @@ export function WorkshopPanel() {
 
       <div className="ws-meta">
         <span className="ws-tabular">{t("count", { count: visible.length })}</span>
-        {fetchedAt && <span>· {ago(fetchedAt, locale)}</span>}
+        {/* 「更新于」= 清单自己的生成时间（`ago()` 吃秒，见 `manifestSeconds`）；
+            拿不到 generatedAt 才回落本机拉取时间（老缓存 / 老格式，不报错、不白屏） */}
+        {fetchedAt && <span>· {ago(manifestSeconds(generatedAt, fetchedAt), locale)}</span>}
+        {/* 清单陈旧要**看得见**：聚合卡在 `chore(index):` PR 上时，界面不该继续装没事 */}
+        {generatedAt !== null && Date.now() - generatedAt > STALE_HINT_MS && (
+          <span className="ws-notice">{t("updatedStaleHint")}</span>
+        )}
         <button className="ws-refresh" onClick={() => void load(true)} disabled={loading}>
           <RefreshCw size={13} strokeWidth={1.5} className={loading ? "ws-spin" : undefined} />
           {t("refresh")}

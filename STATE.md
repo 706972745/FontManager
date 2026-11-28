@@ -47,7 +47,7 @@ T02 代码与测试全部就绪、门禁全绿（537 用例 / fail 0）、Revert
 ## 下一步（离开本会话前的交接）
 
 1. **主理人裁定判级**：`triage.sh` = `slow（S7 规模 5 文件/1279 行）`。口径拆解：代码 diff 492 行（`upload.ts` +257/-82、`UploadDialog.tsx` +190/-4、`i18n.ts` +45）＋ 未跟踪的任务卡 412 行 ＋ 新增测试 289 行。卡 §7 的 fast 预判（<500 行）低估了「5 键 ×9 语言 + 290 行测试 + Dialog 接线」。选一条：① 补 `.spec/workshop-upload-fork/spec.md` 走 slow（需人签）；② 认可「fast 工作量、slow 账面」放行；③ 拆卡（拆了也降不到 500 行以下：测试 289 + `upload.ts` 339 已超）。
-2. **`check-scope` 的三个留痕文件**：`CHANGELOG-agent.md` / `STATE.md` / `docs/agents/rules/github-upload.md` 不在卡片「写入范围」。本次按主理人指派写了，属**已声明偏离**；干净做法是把这三个路径补进卡片「写入范围」那一行。
+2. **`check-scope` 的三个留痕文件（已闭合）**：`CHANGELOG-agent.md` / `STATE.md` / `docs/agents/rules/github-upload.md` 已由主理人裁定补进卡片 §0「写入范围」，重跑 `check-scope` 已 `通过` + EXIT 0（原始输出见卡片 §7.1，修订前那次 EXIT 1 保留为「修订前的测量」）。
 3. T03（面板 `generatedAt` 上屏 / 6h TTL / in-flight 互斥）、T04（`tools/panel-meta.mjs` + 构建自检）、T05（跨仓 `AGGREGATE_PAT` / ruleset / 发 1.4.7）照卡片顺序继续。
 
 ## 约束（本卡）

@@ -25,6 +25,7 @@ import { toast } from "../design/primitives/Toast";
 import { springSoft, scrimFade } from "../design/springs";
 import { activeLocale, useT } from "../lib/i18n";
 import { ipc } from "../lib/ipc";
+import { useWorkshopPanelAutoUpdate } from "../lib/useWorkshopPanel";
 
 /** 打开插件中心的全局事件名（标题栏 / 设置页都只 dispatch，不自己开窗） */
 export const OPEN_WORKSHOP_EVENT = "open-workshop-center";
@@ -43,6 +44,11 @@ interface PluginPanelPayload {
 export function PanelHost() {
   const t = useT();
   const [panel, setPanel] = useState<PanelState | null>(null);
+
+  // 面板自动更新：`PanelHost` 在 `src/App.tsx` 里常驻挂载，节拍落在这里就不用动
+  // 那个承重墙文件（LB-08）。`src/App.tsx` 启动后 12 秒那一次调用原样保留 ——
+  // 后端有 6 小时 TTL + in-flight 互斥，两个调用者不会重复下载。
+  useWorkshopPanelAutoUpdate();
 
   const close = useCallback(() => setPanel(null), []);
 
