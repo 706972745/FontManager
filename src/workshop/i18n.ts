@@ -214,6 +214,11 @@ const en: Dict = {
   "uploadAllowedExt": "Accepted file types: {exts}",
   "uploadErrEmpty": "No plugins have been selected yet.",
   "uploadErrFork": "Your repository copy is still being created on GitHub — try again in a moment.",
+  "uploadForkBehind": "Your copy on GitHub is behind the shared repository.",
+  "uploadForkBehindHint": "The shared repository changed its Actions workflows, so GitHub does not let this app sync your copy. Open your copy, click “Sync fork”, and the upload continues by itself when you come back.",
+  "uploadForkOpen": "Open my copy",
+  "uploadForkSynced": "Waiting for your sync to finish — the upload resumes automatically.",
+  "uploadConflict": "The request is open, but GitHub reports it conflicts with changes that already landed upstream. Upload once more to rebuild it on the latest version.",
 };
 
 const de: Dict = {
@@ -413,6 +418,11 @@ const de: Dict = {
   "uploadAllowedExt": "Erlaubte Dateitypen: {exts}",
   "uploadErrEmpty": "Es sind noch keine Plugins ausgewählt.",
   "uploadErrFork": "Deine Repository-Kopie wird auf GitHub noch erstellt — gleich noch einmal versuchen.",
+  "uploadForkBehind": "Deine Kopie auf GitHub ist hinter dem gemeinsamen Repository zurück.",
+  "uploadForkBehindHint": "Das gemeinsame Repository hat seine Actions-Workflows geändert, deshalb darf diese App deine Kopie nicht synchronisieren. Öffne deine Kopie, klicke „Sync fork“ — der Upload läuft danach von selbst weiter.",
+  "uploadForkOpen": "Meine Kopie öffnen",
+  "uploadForkSynced": "Warte auf deine Synchronisierung — der Upload läuft automatisch weiter.",
+  "uploadConflict": "Die Anfrage ist offen, kollidiert aber mit Änderungen, die bereits upstream gelandet sind. Lade erneut hoch, um sie auf dem neuesten Stand neu zu bauen.",
 };
 
 const es: Dict = {
@@ -616,6 +626,11 @@ const es: Dict = {
   "uploadAllowedExt": "Tipos de archivo aceptados: {exts}",
   "uploadErrEmpty": "Todavía no has elegido ningún plugin.",
   "uploadErrFork": "GitHub aún está creando tu copia del repositorio: inténtalo en un momento.",
+  "uploadForkBehind": "Tu copia en GitHub está por detrás del repositorio compartido.",
+  "uploadForkBehindHint": "El repositorio compartido cambió sus flujos de Actions, así que GitHub no permite que esta app sincronice tu copia. Abre tu copia, pulsa «Sync fork» y la subida continúa sola al volver.",
+  "uploadForkOpen": "Abrir mi copia",
+  "uploadForkSynced": "Esperando a que termine tu sincronización: la subida continúa sola.",
+  "uploadConflict": "La solicitud está abierta, pero GitHub indica que entra en conflicto con cambios que ya llegaron upstream. Vuelve a subirla para reconstruirla sobre la última versión.",
 };
 
 const fr: Dict = {
@@ -819,6 +834,11 @@ const fr: Dict = {
   "uploadAllowedExt": "Types de fichiers acceptés : {exts}",
   "uploadErrEmpty": "Aucun plugin n'a encore été sélectionné.",
   "uploadErrFork": "GitHub est encore en train de créer votre copie du dépôt — réessayez dans un instant.",
+  "uploadForkBehind": "Votre copie sur GitHub est en retard sur le dépôt partagé.",
+  "uploadForkBehindHint": "Le dépôt partagé a modifié ses workflows Actions : GitHub interdit à cette application de synchroniser votre copie. Ouvrez votre copie, cliquez sur « Sync fork » — l'envoi reprend tout seul au retour.",
+  "uploadForkOpen": "Ouvrir ma copie",
+  "uploadForkSynced": "En attente de votre synchronisation — l'envoi reprend automatiquement.",
+  "uploadConflict": "La demande est ouverte, mais GitHub signale un conflit avec des modifications déjà arrivées en amont. Renvoyez-la pour la reconstruire sur la dernière version.",
 };
 
 const ja: Dict = {
@@ -1014,6 +1034,11 @@ const ja: Dict = {
   "uploadAllowedExt": "受け付けるファイル形式：{exts}",
   "uploadErrEmpty": "まだプラグインが選ばれていません。",
   "uploadErrFork": "GitHub 側でリポジトリの複製を作成中です。少し待って再試行してください。",
+  "uploadForkBehind": "GitHub 上のあなたのコピーが共有リポジトリより遅れています。",
+  "uploadForkBehindHint": "共有リポジトリ側で Actions ワークフローが変更されたため、GitHub はこのアプリによるコピーの同期を許可しません。コピーを開いて「Sync fork」を押してください。戻ってくるとアップロードを自動で再開します。",
+  "uploadForkOpen": "自分のコピーを開く",
+  "uploadForkSynced": "同期の完了を待っています — 完了するとアップロードを自動で再開します。",
+  "uploadConflict": "リクエストは作成済みですが、上流に取り込まれた変更と競合していると GitHub が判定しました。もう一度アップロードすると最新版を基に作り直します。",
 };
 
 const ptBR: Dict = {
@@ -1217,6 +1242,11 @@ const ptBR: Dict = {
   "uploadAllowedExt": "Tipos de arquivo aceitos: {exts}",
   "uploadErrEmpty": "Nenhum plugin foi selecionado ainda.",
   "uploadErrFork": "O GitHub ainda está criando sua cópia do repositório — tente de novo em instantes.",
+  "uploadForkBehind": "Sua cópia no GitHub está atrás do repositório compartilhado.",
+  "uploadForkBehindHint": "O repositório compartilhado mudou os fluxos de Actions, então o GitHub não permite que este app sincronize sua cópia. Abra sua cópia, clique em “Sync fork” e o envio continua sozinho ao voltar.",
+  "uploadForkOpen": "Abrir minha cópia",
+  "uploadForkSynced": "Aguardando sua sincronização terminar — o envio continua automaticamente.",
+  "uploadConflict": "A solicitação está aberta, mas o GitHub indica conflito com mudanças que já chegaram upstream. Envie de novo para reconstruí-la sobre a versão mais recente.",
 };
 
 const ru: Dict = {
@@ -1424,6 +1454,11 @@ const ru: Dict = {
   "uploadAllowedExt": "Допустимые типы файлов: {exts}",
   "uploadErrEmpty": "Плагины ещё не выбраны.",
   "uploadErrFork": "GitHub ещё создаёт копию репозитория — попробуйте через минуту.",
+  "uploadForkBehind": "Ваша копия на GitHub отстаёт от общего репозитория.",
+  "uploadForkBehindHint": "В общем репозитории изменились рабочие процессы Actions, поэтому GitHub не разрешает этому приложению синхронизировать вашу копию. Откройте копию, нажмите «Sync fork» — по возвращении загрузка продолжится сама.",
+  "uploadForkOpen": "Открыть мою копию",
+  "uploadForkSynced": "Ждём завершения синхронизации — загрузка продолжится автоматически.",
+  "uploadConflict": "Запрос создан, но GitHub сообщает о конфликте с изменениями, уже попавшими в upstream. Загрузите ещё раз, чтобы пересобрать его на актуальной версии.",
 };
 
 const zhCN: Dict = {
@@ -1619,6 +1654,11 @@ const zhCN: Dict = {
   "uploadAllowedExt": "可上传的类型：{exts}",
   "uploadErrEmpty": "还没选到任何插件。",
   "uploadErrFork": "GitHub 那边还在创建你的仓库副本，稍等一下再试。",
+  "uploadForkBehind": "你 GitHub 上的仓库副本落后于共享仓库。",
+  "uploadForkBehindHint": "共享仓库改过 Actions 工作流，GitHub 不允许本软件同步你自己的副本。打开你的副本点一次「Sync fork」，回来会自动继续上传。",
+  "uploadForkOpen": "打开我的副本",
+  "uploadForkSynced": "正在等你同步完成 —— 好了会自动继续上传。",
+  "uploadConflict": "请求已经提交，但 GitHub 判定它与上游刚合并的改动冲突。再点一次上传即可按最新版本重建。",
 };
 
 const zhTW: Dict = {
@@ -1814,6 +1854,11 @@ const zhTW: Dict = {
   "uploadAllowedExt": "可上傳的類型：{exts}",
   "uploadErrEmpty": "還沒選到任何外掛。",
   "uploadErrFork": "GitHub 那邊還在建立你的儲存庫副本，稍等一下再試。",
+  "uploadForkBehind": "你 GitHub 上的儲存庫副本落後於共用儲存庫。",
+  "uploadForkBehindHint": "共用儲存庫改過 Actions 工作流程，GitHub 不允許本軟體同步你自己的副本。開啟你的副本點一次「Sync fork」，回來會自動繼續上傳。",
+  "uploadForkOpen": "開啟我的副本",
+  "uploadForkSynced": "正在等你同步完成 —— 好了會自動繼續上傳。",
+  "uploadConflict": "請求已經提交，但 GitHub 判定它與上游剛合併的改動衝突。再點一次上傳即可按最新版本重建。",
 };
 
 const DICTS: Record<PanelLocale, Dict> = {

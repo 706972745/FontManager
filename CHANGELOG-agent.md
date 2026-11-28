@@ -2,6 +2,32 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-28 · 插件上传 T02：不再静默造冲突 PR + fork 落后可一键同步并续跑
+
+**做了什么**
+
+- **删掉「同步失败就回落到 fork 旧树继续造 PR」那条路**（1.4.6 两次事故的共同点）。`forkBase()` 拆成 `ensureFork()` + `syncFork()`，后者返回结构化结果 `{ok:true, how:"current"|"merge-upstream"|"force"}` / `{ok:false, reason:"behind"|"diverged", forkSha, upstreamSha, syncUrl}`；403/404/409/422 一律 `{ok:false}`。上传拿到 `{ok:false}` 就抛 `ForkBehindError`（message 只放 i18n 键），**不建 blob、不建分支、不开 PR**。
+- **无变更前置预判**：新 tree 的 sha 等于上游 main 的 tree sha 时，在 `POST /git/refs` **之前**抛 `UploadMessage("uploadErrNoChange")`，顺带消掉孤儿 `upload/*` 分支（旧实现是先建分支、开 PR 被 422 拒、分支留在 fork 里）。
+- **后置冲突自查**：开完 PR 轮询 `GET /pulls/{n}`（3 次 × 1.5s，`mergeable_state` 是异步算的），`dirty` 才抛 `UploadConflictError(prUrl)`，`null` / `unknown` 一律不报（宁可不提示也不误报）。**PR 不自动关**；只有「PR 没开出来的失败路径」才 `DELETE` 刚建的分支。
+- **UI 一步引导**：捕获 `ForkBehindError` → 原因 + 「打开我的副本」按钮（走 `panelApi.openUrl`，已有 60s 失焦守位）+ 每 3s 读 fork head、上限 2 分钟，一旦等于 `upstreamSha` 就**自动重跑上传**；捕获 `UploadConflictError` → 一句人话 + 「再传一次 / 打开 PR」两个出口。5 个新 i18n 键 ×9 语言。
+- **新增 `tests/workshopUploadFork.test.ts`**：可注入 fake fetch 覆盖 `current / merge-upstream / force / behind / diverged / no-change / conflict / mergeable=null` 八态，并断言 `behind` 时**没有**发出 `POST /git/blobs`、`POST /git/refs`、`POST /pulls`。
+
+**涉及文件**
+
+```
+修改  src/workshop/upload.ts        （ensureFork + syncFork + ForkSync/ForkBehindError/UploadConflictError + forkHeadSha + 无变更预判 + mergeable 自查 + 失败清分支）
+修改  src/workshop/UploadDialog.tsx （ForkBehindError 一步引导 + fork head 轮询自动续跑 + 冲突双出口）
+修改  src/workshop/i18n.ts          （uploadForkBehind / uploadForkBehindHint / uploadForkOpen / uploadForkSynced / uploadConflict ×9 语言）
+新增  tests/workshopUploadFork.test.ts
+修改  CHANGELOG-agent.md / STATE.md / docs/agents/rules/github-upload.md（§8 第 7 条已知坑）
+```
+
+**门禁（本机实测原始结论）**：`pnpm i18n:check` → `OK`；`pnpm build` → `✓ built in 7.25s`；`pnpm test` → `tests 537 / pass 536 / fail 0 / skipped 1`（较上次 529 增加 8，全部来自新测试文件）；`check-silent-paths` → `FAIL 0 · WARN 2 · PASS`；`route-c --assert-on` → `on`；`check-deps` → `PASS`（无依赖变化）；`check-silent-errors` → `PASS`；`check-scope` → `通过：5 个改动文件全部在写入范围内`。
+
+**判级**：`triage.sh` → **slow（S7 规模 5 文件/1279 行）**，与任务卡 §7 的 fast 预判不符 —— 原因见卡片 §7「判级留痕」下的偏离说明（S7 把未跟踪的任务卡 412 行与新增测试 289 行都计入；本卡代码改动本身 492 行）。
+
+**Revert 验证**：把「同步失败静默回退」与「无变更前置预判」两处临时还原成 1.4.6 行为 → `behind` / `diverged` / `no-change` 三个用例变红（`Missing expected rejection`），其余 5 个保持绿；还原后 8/8 绿。
+
 ## 2026-11-27 · 发版 v2.8.2（公开仓 release）+ 修 M6 发版误报
 
 **做了什么**

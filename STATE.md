@@ -1,65 +1,62 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-27（v2.8.2 已发布 · 待人工验收签字）
+> 最后更新：2026-11-28（插件中心缺陷卡 · **T02 已交付等主理人裁定** · T03/T04/T05 未开工）
 
-## 目标（本次会话）
+## 目标（本会话）
 
-按用户 2026-11-27 17:40 指示「公开仓库 release，G3 卡已签」，把公开仓 `main` 上 3 个已合入未发版的提交发成 `v2.8.2`，并处理发版必然撞上的 M6 误报。任务卡 `docs/agents/cards/2026-11-27-release-2-8-2.md`，spec `.spec/release-2-8-2/spec.md`。
+按任务卡 `docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md` §4.1 / §5 做 **T02（P0，上传链路）**：作者在 fork 落后/分叉时再次上传同名插件，**不再生成必冲突的 PR**；要么 fork 同步成功正常开 PR，要么在上传阶段给出可执行的一步提示并在用户同步后**自动续跑**。
 
-1. **修 M6 发版误报**：升 `[package] version` 会让 `Cargo.lock` 里同名条目跟着变，旧判据只比依赖事件 → 每次发版 FAIL，而 M6 在私有仓 CI 的 `m6-deps` job 里
-2. **五处版本号 + 徽章** → `2.8.2`
-3. **`CHANGELOG.md`** 的 `[未发布]` 收成 `[2.8.2]`，补上漏记的网格估高条目
-4. **打 tag `v2.8.2`** 推公开仓，`release.yml` 发 Release
+**本次只做 T02**（T03 面板新鲜度 / T04 发布工具链 需 spec 人签；T05 是跨仓运维），未碰 `src-tauri/**`、`src/App.tsx`、`package.json`、`Cargo.toml`、`.github/workflows/*`。
 
 ## 现状（一句话）
 
-代码与文档全部就绪、门禁全绿、spec 9/9 人签通过；**质量门的核心是把豁免判据卡到「只有自身包 version 行」**，并由 C16 证明它不能被当后门用。
+T02 代码与测试全部就绪、门禁全绿（537 用例 / fail 0）、Revert 验证已做；**卡在流程判定上**：`triage.sh` 判 **slow（S7 规模）**，与卡片 §7 的 fast 预判不符 —— 需要主理人裁定是补 spec 前置走 slow，还是认可「fast 工作量、slow 账面」后放行。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| M6 发版误报 | ✅ 已修 | 改前 `FAIL 1（疑似间接依赖漂移）` → 改后 `PASS`，输出「仅 workspace 自身包的 version 行变化（发版）」 |
-| M6 selftest | ✅ 16/16 | 原 14 例 + C15（发版豁免）+ C16（改版号同时偷换间接依赖 → 仍 FAIL） |
-| C15/C16 Revert 验证 | ✅ | 判据临时 `return false` → C15 变红、C16 保持绿；还原后 16/16，`grep -c TEMP-REVERT` = 0 |
-| M15 triage-selftest | ✅ | `PASS 35 / FAIL 0`（改脚本后必跑） |
-| 五处版本号 | ✅ | `package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` / `CHANGELOG.md` 全为 `2.8.2` |
-| `cargo check --locked` | ✅ | `Finished dev profile ... in 35.00s` |
-| `README.md` 徽章 | ✅ | 中英两处均 `Version-2.8.2` |
-| G2 `pnpm build` | ✅ | `✓ built in 8.65s` |
-| G3 `pnpm test` | ✅ | `tests 529 / pass 528 / fail 0 / skipped 1`（2219ms） |
-| `check-spec.sh` | ✅ | 9/9 字段、人签 `IIEOzo 2026-11-27`、承重墙 0、EXIT 0 |
-| M1 `check-scope.sh` | ✅ | `通过：11 个改动文件全部在写入范围内` |
-| M15 `triage.sh` | ✅ | `slow（S4 依赖 src-tauri/Cargo.lock；S7 规模）`；提交规模实测 13 文件/530 行 |
-| S12 双人批准 | — 不适用 | 本卡未改任何治理文件（`AGENTS.md` 一行未动） |
-| 私有仓 / 公开仓推送 | ✅ | private `2094a2a`+`f5f488f`；origin `9e40ad1`（6 文件 +21/-7，黑名单 grep 无命中） |
-| tag `v2.8.2` | ✅ | 两仓均已推；指向公开侧 `9e40ad1` |
-| `Release (Windows)` | ✅ success | 版本校验 / 前端构建 / Rust 单测 / NSIS+MSI / 发布 全 ok；签名 `skipped`（未配 SIGNPATH_TOKEN，预期） |
-| `CI (Windows)` / 私有仓 `Agent Gates` | ✅ success | 后者是 M6 修复在真实 CI 上的直接验证 |
-| Release 资产 | ✅ 5 个 | setup.exe 9.38 MiB / .msi 9.47 MiB / node-runtime.zip / python-runtime.zip / runtime-meta.json |
-| 人工验收签字 | ⏳ | `docs/agents/cards/2026-11-27-release-2-8-2.md` §6 待签 |
-
-**S4 命中的性质（避免被读成「偷加依赖」）**：`Cargo.lock` 的增删行只有 `fontmanager` 自身 `version` 那一行，依赖区段与 `Cargo.toml` 依赖表一个字节未动，**不涉及白名单**。
+| 去掉「同步失败回落旧树继续造 PR」 | ✅ | `grep -n "PR 可能冲突" src/workshop/upload.ts` 空（EXIT 1） |
+| `forkBase` 拆分 + 结构化返回 | ✅ | `ensureFork()` / `syncFork(): ForkSync` / 组合入口 `forkBase()`（保留单一入口，既有 `tests/workshopDelete.test.ts:93` 的锚点仍成立） |
+| 落后即停手 | ✅ | `ForkBehindError`（带 `reason`/`forkSha`/`upstreamSha`/`syncUrl`），不建 blob / 分支 / PR |
+| 无变更前置预判 | ✅ | tree sha == 上游 tree sha → `UploadMessage("uploadErrNoChange")`，在 `POST /git/refs` 之前 |
+| PR 后置冲突自查 | ✅ | `mergeable_state === "dirty"` → `UploadConflictError(prUrl)`；`null`/`unknown` 不报；PR 不自动关 |
+| UI 一步引导 + 自动续跑 | ✅ | 引导条 + `panelApi.openUrl` + 3s×40 轮询 fork head，追平即自动重跑 `uploadPlugins` |
+| i18n 5 键 ×9 语言 | ✅ | `pnpm i18n:check` → `OK` |
+| 新增测试八态 | ✅ | `tests/workshopUploadFork.test.ts` 8/8 绿 |
+| Revert 验证 | ✅ | 还原「静默回退 + 删无变更预判」→ behind/diverged/no-change 三例变红（`Missing expected rejection`），其余 5 绿；还原后 8/8 绿 |
+| G1 `pnpm i18n:check` | ✅ | `OK` |
+| G2 `pnpm build` | ✅ | `✓ built in 7.25s` |
+| G3 `pnpm test` | ✅ | `tests 537 / pass 536 / fail 0 / skipped 1`（上次 529，+8 = 新测试文件） |
+| G6 `check-silent-paths` | ✅ | `FAIL 0 · WARN 2 · PASS`（WARN 均为 installer.nsi 存量） |
+| G7 `route-c --assert-on` | ✅ | `on` |
+| M2 `check-deps` | ✅ | `PASS`（无依赖清单/锁文件变化） |
+| M3 `check-silent-errors` | ✅ | `PASS` |
+| M1 `check-scope` | ✅（仅代码改动时） | `通过：5 个改动文件全部在写入范围内` |
+| M15 `triage` | ⚠️ **slow** | `判级：slow（命中 S7 规模 5 文件/1279 行）` |
+| G4/G5 `cargo check` / `cargo test` | — 不适用 | 本次未改 Rust，未跑 |
+| T03 / T04 / T05 | ⛔ 未开工 | 不在本次范围（slow lane 需 spec 人签；T05 跨仓） |
 
 ## 已做决策
 
-1. **判据卡到最窄，宁可漏放不可错放**：只放行「锁文件里仅 workspace 自身包那一条的 version 行不同」；非自身包的块要求**逐字节相同**；取不到 `[package] name` 一律 `return false` 退回严格判定。C16 专门验证「改版号同时偷换 `serde` 版本」仍 FAIL。
-2. **验证载体用 selftest 而不是单测**：M6 既有验证是 `check-deps-selftest.sh`（14 例），项目里没有 `node --test` 测 `.mjs` 脚本的先例，脚本末尾直接 `main()`、无导出，强加单测要改结构、风险大于收益。
-3. **不动 `AGENTS.md`**：M6 行的「最后实测」写的是「用例数以脚本输出为准」，没有硬编码用例总数，加 C15/C16 后该格仍准确。因此本卡不进 S12，**不需要双人批准**（双人批准是 S12 专属条件，不是所有 slow 卡的通用条件）。
-4. **`CHANGELOG.md` 补记网格估高条目**：`[未发布]` 段此前只记了插件清单那条，`2b95694`（估高 + 换字空档）漏记；发版说明不能漏用户可感知的修复。
+1. **落后就停手，不编 base**：`syncFork` 只认「复读确认过的成功」（`current` / `merge-upstream` / `force`），403/404/409/422 统一 `{ok:false}`。1.4.6 的两次失败都是「同步没成也继续造 PR」，那条路被物理删除，而不是加个开关。
+2. **保留一个组合入口 `forkBase()`**：`ensureFork()` + `syncFork()` 两个步骤各自独立可测，但上传路径只保留一个「fork 准备好了吗」的答案源 —— 既符合「拆开」的设计意图，也不破坏既有测试把它当锚点的用法（`tests/workshopDelete.test.ts:91-100` 断言 `async function forkBase` 存在、`await forkBase(` 只有 1 处）。
+3. **`reason` 用启发式判 `behind` / `diverged`**：取 `merge-upstream` 的状态码（409 = 分叉），失败路径不再多发一次 compare 请求 —— 两个值只影响措辞，出口（去浏览器点一次 Sync fork）完全一样。
+4. **冲突 PR 不自动关闭，也不删分支**：`dirty` 时保留 PR 作证据，出口是「再传一次」（以最新 main 为基重建 tree）。删除分支只发生在「PR 没开出来」的失败路径。
+5. **`ForkBehindError` / `UploadConflictError` 的 `message` 只放 i18n 键**：面板九套语言，中文句子不能硬编码在异常里。
 
 ## 下一步（离开本会话前的交接）
 
-1. **人工验收签字**：`docs/agents/cards/2026-11-27-release-2-8-2.md` §6 —— 推送、tag、release 均已完成，只剩这一步。
-2. **尾巴二（静默安装）根因仍未定**：`setup.exe /S` 退出 0 但零落盘；`/S /D=<目录>` 两次挂死到 150s 超时；手点图形向导能装。最可能是 `both` 模式的 `MULTIUSER_EXECUTIONLEVEL Highest` 在非交互环境等 UAC，未验证。**这台机器别再试静默安装。**
-3. **另案（照旧）**：① 位置地标（外部方案 5.4，中文族名取不出拼音首字母、排序键 `name` ≠ 显示名，约 1.5~2 人日）；② 存量 189 处吞错清理；③ M1 真实 PR 接线；④ 期 2 / 期 3 spec 仍待人签。
+1. **主理人裁定判级**：`triage.sh` = `slow（S7 规模 5 文件/1279 行）`。口径拆解：代码 diff 492 行（`upload.ts` +257/-82、`UploadDialog.tsx` +190/-4、`i18n.ts` +45）＋ 未跟踪的任务卡 412 行 ＋ 新增测试 289 行。卡 §7 的 fast 预判（<500 行）低估了「5 键 ×9 语言 + 290 行测试 + Dialog 接线」。选一条：① 补 `.spec/workshop-upload-fork/spec.md` 走 slow（需人签）；② 认可「fast 工作量、slow 账面」放行；③ 拆卡（拆了也降不到 500 行以下：测试 289 + `upload.ts` 339 已超）。
+2. **`check-scope` 的三个留痕文件**：`CHANGELOG-agent.md` / `STATE.md` / `docs/agents/rules/github-upload.md` 不在卡片「写入范围」。本次按主理人指派写了，属**已声明偏离**；干净做法是把这三个路径补进卡片「写入范围」那一行。
+3. T03（面板 `generatedAt` 上屏 / 6h TTL / in-flight 互斥）、T04（`tools/panel-meta.mjs` + 构建自检）、T05（跨仓 `AGGREGATE_PAT` / ruleset / 发 1.4.7）照卡片顺序继续。
 
 ## 约束（本卡）
 
-- 禁止 `git push origin main`（公开仓必须走 `public` 分支）
-- 公开仓黑名单：`AGENTS.md` / `DECISIONS.md` / `STATE.md` / `CHANGELOG-agent.md` / `CODEOWNERS` / `docs/agents/` / `docs/qa/` / `scripts/` / `.spec/` / `.workbuddy/` / `.github/workflows/agent-gates.yml`
-- 不许改 `release.yml` 的校验逻辑去迁就版本号不一致；不许改 M6 selftest 用例去迁就脚本
-- 五处版本号漏改任何一处 = 白跑一次流水线
+- 不碰 `src-tauri/**`、`src/App.tsx`（LB-08）、`package.json`、`Cargo.toml`、`.github/workflows/*`
+- 新增行与注释里不得出现 `PERMS` / `perm_for` / `data_root(` / `migrate_` / `state.corrupt`（S6 陷阱，描述该常量时写「权限白名单常量」）
+- 禁止新增/升级依赖；禁止空 catch 吞错；不许为了让测试变绿改既有断言
+- `tests/workshopFreshness.test.ts` 本次不动
 
 ## 上下文健康度
 
-本卡工作已完成并全绿，未完成事务只有**提交 / 打 tag / 发 Release**和**尾巴二根因定位**。接手顺序：`AGENTS.md` → `DECISIONS.md` → 本文件 → `docs/agents/cards/2026-11-27-release-2-8-2.md`。
+T02 已完成且全绿，未完成事务只有**判级裁定**与**卡片写入范围补列**两件流程事项。接手顺序：`AGENTS.md` → `STATE.md`（本文件）→ `docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md` §7（判级留痕原始输出）。

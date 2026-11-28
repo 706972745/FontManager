@@ -83,6 +83,7 @@ git diff --name-only origin/main..public | grep -E '^(AGENTS\.md|DECISIONS\.md|S
 5. **`scripts/*-selftest.sh` 是 bash 脚本**，用 `bash` 跑；用 `node` 跑会 `ERR_UNKNOWN_FILE_EXTENSION`。
 6. **`~/.gitconfig` 里给 github.com 单独配过凭据助手**：曾有一条指向 `…\env\gh\bin\gh.exe`（该目录不存在）的 per-host helper，表现是 API 报 `401 Bad credentials`、git 报 `could not read Username`——**不是 token 坏了，是凭据链被指到空路径**。排查命令：
    `git config --list --show-origin | grep -i credential`；修法：`git config --global --unset-all "credential.https://github.com.helper"`（回落系统默认 `manager`）。
+7. **OAuth 令牌缺 `workflow` scope 时，只要上游改过 `.github/workflows`，fork 就永远无法被程序同步**：`merge-upstream` 与 `PATCH ref {force:true}` 都会被 GitHub 判 422（实测上游 6 个 workflow 文件、fork 4 个即触发，2026-11-28）。**所以别再用「对齐 fork」的思路修上传冲突**——这是权限与产品选择的硬约束（`src-tauri/src/workshop.rs` 的 `GITHUB_SCOPE = "public_repo"` 是当年明确否掉 `workflow` scope 的决议），不是实现 bug。正确方向见 `docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md` §4.1 方案 A：同步不上就**停手上传**（不建 blob / 分支 / PR），把「点一次 Sync fork」交回浏览器，并把「PR 必冲突」变成可判定的 `mergeable_state`；终极解是让 fork 完全不参与合并（registry 侧按当前 main 重建目录，方案 B）。
 
 ## 9. 凭据与权限最小化（每次用完就收口）
 
