@@ -2,9 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  HIGHEST_PUBLISHED,
   TOKEN_PREFIXES,
   buildMeta,
   compareVersions,
+  effectiveFloor,
   findToken,
   scanArtifacts,
   sha256Hex,
@@ -107,6 +109,29 @@ test("产物命中令牌前缀被拒，且不回显疑似令牌本身", () => {
   assert.equal(leaked.prefix, "github_pat_");
   assert.equal(scanArtifacts([{ name: "a.js", text: "ok" }]), null);
   assert.equal(scanArtifacts([]), null);
+});
+
+test("基线比历史最高还旧时，历史最高仍是硬下限（否则会发出死版本）", () => {
+  // registry 仓根那份写的是 1.4.1（真发生过：客户端读 1.4.5，仓根还停在 1.4.1）
+  const stale = { version: "1.4.1", sha256: "old", size: 1 };
+
+  const out = buildMeta({ version: "1.4.2", zipBytes: ZIP, current: stale });
+  assert.equal(out.ok, false, "1.4.2 必须被拒：装过 1.4.6 的机器永远收不到它");
+  assert.equal(out.reason, "not-increasing");
+  assert.match(out.detail, /1\.4\.6/, "拒绝理由要点明是「历史最高 1.4.6」拦下的");
+  assert.match(out.detail, /1\.4\.1/, "同时给出基线，别让人误以为基线才是拦它的那一侧");
+  assert.match(out.detail, /历史最高已发布版本/, "要说清拦截方");
+
+  // 同一份旧基线下，1.4.7 仍可正常发布
+  assert.equal(buildMeta({ version: "1.4.7", zipBytes: ZIP, current: stale }).ok, true);
+
+  // 基线比历史最高新时以基线为准（不能倒退）
+  const ahead = { version: "2.0.0", sha256: "old", size: 1 };
+  assert.equal(buildMeta({ version: "1.9.0", zipBytes: ZIP, current: ahead }).ok, false);
+  assert.equal(buildMeta({ version: "2.0.1", zipBytes: ZIP, current: ahead }).ok, true);
+  assert.equal(effectiveFloor(ahead)?.side, "current");
+  assert.equal(effectiveFloor(stale)?.version, HIGHEST_PUBLISHED);
+  assert.equal(effectiveFloor(null), null);
 });
 
 test("黑名单不含公开 client_id（否则每次构建假红）", () => {

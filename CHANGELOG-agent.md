@@ -2,6 +2,30 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-28 · 插件中心返修批 R1–R4（QA 对抗回归后）
+
+**做了什么**
+
+- **R1（真缺陷）上传可被连点双发 PR**：`submit` 只靠 `busy`（state，下一帧才生效），而 fork 同步后的自动续跑也直接 `void submit()` → 同一帧两个 `uploadPlugins`，各开一个同内容 PR（合掉一个、另一个变 dirty，缺陷 1 复形）。修法：新增同步闸门 `createUploadGate()`，`submit` 入口 `if (!gate.enter()) return;`、`finally` 里 `gate.leave()`。测试同时钉两侧：有闸门 `POST /pulls` 1 次、无闸门对照组 2 次。
+- **R2（覆盖缺口）in-flight 互斥零测试**：抽出 `acquire_panel_update()`（命令本体要 `AppHandle`，单测造不出来），补两条锁测试 —— 第二次抢锁返回 `None`、`Drop` 后能再抢到（两条共用全局标志位，用 `Mutex<()>` 串行防打架）。`cargo test --lib` 336 → **338**。
+- **R3（会反噬发版）`--meta-in` 旧基线可放低版本过闸**：加历史最高硬下限 `HIGHEST_PUBLISHED = "1.4.6"`，闸门改成 `max(基线, 历史最高)`，拒绝文案点明拦截方与两侧版本；成功日志改印**有效下限**（原来印基线，会让人误以为「> 1.4.1」就够）。基线 1.4.1 + `1.4.2` 现在被拒并点明 1.4.6。
+- **R4（用户原始诉求）面板常开时清单不刷新**：新增**仅可见时**生效的 5 分钟兜底刷新；与 pending 轮询互斥、错误态不自动重试（断网时每 5 分钟弹红条只是噪音）。P1 补强，**不改 spec 既有 9 条验收**。
+
+**涉及文件**
+
+```
+修改  src/workshop/upload.ts          （createUploadGate / UploadGate）
+修改  src/workshop/UploadDialog.tsx   （gateRef + enter/leave）
+修改  src/workshop/App.tsx            （IDLE_REFRESH_MS + 可见时兜底刷新）
+修改  src-tauri/src/workshop.rs       （acquire_panel_update + 两条锁测试）
+修改  tools/panel-meta.mjs            （HIGHEST_PUBLISHED / effectiveFloor / detail）
+修改  tools/build-workshop-panel.mjs  （拒绝时印 detail、成功时印有效下限）
+修改  tests/workshopUploadFork.test.ts / tests/workshopPanelMeta.test.ts（+2 / +1）
+修改  CHANGELOG-agent.md / STATE.md / docs/agents/cards/…-refresh.md（§7.4 + §9）
+```
+
+**门禁实测**：`i18n:check` OK · `build` `✓ built in 7.46s` · `test` **546 / pass 545 / fail 0 / skip 1** · `cargo check --locked --all-targets` `Finished … in 5.42s` · `cargo test --lib` **338 passed; 0 failed; 16 ignored** · `check-silent-paths FAIL 0 · WARN 2 · PASS` · `route-c on` · `check-deps PASS` · `check-silent-errors PASS` · `check-doc-freshness` 92 条引用无失效 · `check-spec` 五条判定全过 · `check-scope --base a6b03a2` **8 文件 EXIT 0** · `triage slow（S3 跨边界 src-tauri/src + src/workshop + tools；8 文件/300 行）`。未改任何既有断言。
+
 ## 2026-11-28 · 插件中心 T03（面板新鲜度 / 自更新节奏）+ T04（面板发布工具链）
 
 **做了什么（T03，`0ece5ad`）**

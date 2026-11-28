@@ -68,6 +68,15 @@ const CACHE_TTL_MS = 60_000;
 const STALE_HINT_MS = 30 * 60_000;
 
 /**
+ * 面板**一直开着**时的兜底刷新间隔（5 分钟）。
+ *
+ * 与 `CACHE_TTL_MS`（1 分钟）是两件事：那个决定「首屏能不能直接用缓存」，
+ * 这个决定「人不动手的时候多久看一眼上游」。用户原话是「面板不会自动更新最新插件信息」——
+ * 在此之前只有「上传弹窗开着 + 还有 pending」才 15 秒轮询，其余时候清单是死的。
+ */
+const IDLE_REFRESH_MS = 5 * 60_000;
+
+/**
  * 「更新于」显示的是**清单自身的生成时间**，不是本机拉取时间。
  *
  * 两者差得很远：`by-app/fm.json` 的 `generatedAt` 由仓库里的聚合脚本写，而聚合要等
@@ -711,6 +720,26 @@ export function WorkshopPanel() {
     const timer = window.setInterval(() => void load(true), 15_000);
     return () => window.clearInterval(timer);
   }, [uploadOpen, pendingSubs, load]);
+
+  /**
+   * 面板**开着**的时候也要看到新清单（2026-11-28 用户原话：「面板不会自动更新最新插件信息」）。
+   *
+   * 上一条轮询只在「上传弹窗开着且有 pending」时挂，其余时候清单是死的：别人合并了新插件，
+   * 用户得点刷新或重开面板才看得见。这里补一条 5 分钟的兜底，三条约束：
+   * ① 只在 `visible` 时拉 —— 面板失焦即藏（见 `api.ts` 的失焦守位），藏着还空转只是白烧流量；
+   * ② 已有更密的 pending 轮询时不叠加（条件与上一条互斥）；
+   * ③ 已经挂着错误条时不再自动重试 —— 断网期间每 5 分钟刷一条红条只是噪音，
+   *    用户点「刷新」或重开面板都会立刻重试，不需要后台替他反复撞墙。
+   */
+  useEffect(() => {
+    if (uploadOpen && pendingSubs > 0) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (error !== null) return;
+      void load(true);
+    }, IDLE_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [uploadOpen, pendingSubs, error, load]);
 
   // 首次温馨提醒：localStorage 记忆已读（方案 §7.3 第 1 条）
   const [bannerSeen, setBannerSeen] = useState(() => {

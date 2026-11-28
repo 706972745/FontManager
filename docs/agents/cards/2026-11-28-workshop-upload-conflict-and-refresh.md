@@ -741,6 +741,130 @@ EXIT 0
   证明整个改动集不越界的是上面那条 `--base 94418db`。）
 ```
 
+### 7.4 返修批（QA 对抗回归后，2026-11-28）：R1–R4
+
+> QA 结论「基本通过 + 2 处可疑 + 1 处覆盖缺口」，主理人拆成 5 条返修。仍然**只改本仓、不碰 T05**；新增注释避开 S6 字样；未改任何既有断言。
+
+| # | 问题 | 修法 | 落点 |
+|---|---|---|---|
+| **R1**（真缺陷） | 上传可被连点双发 PR：`submit` 只有 `busy`（state，下一帧才生效），自动续跑 effect 也直接 `void submit()` → 并发时 `POST /pulls` 两次、`POST /git/refs` 两次 | 新增**同步**闸门 `createUploadGate()`；`submit` 入口 `if (!gate.enter()) return;`，出口在 `finally` 里 `gate.leave()` | `src/workshop/upload.ts:324-345`、`UploadDialog.tsx:720 / 739 / 812` |
+| **R2**（覆盖缺口） | `PANEL_UPDATE_BUSY` 逻辑对但**零测试**（`cargo test --lib` 一直 336） | 抽出 `acquire_panel_update()`，补 2 条锁测试（互斥 / `Drop` 解锁） | `src-tauri/src/workshop.rs:678`、测试 `:2712` `:2729` |
+| **R3**（会反噬发版） | `--meta-in` 指旧基线时低版本可过闸：基线 1.4.1 + `--version 1.4.2` → 发出去是**死版本**（装过 1.4.6 的机器只认严格更大） | 加历史最高硬下限 `HIGHEST_PUBLISHED = "1.4.6"`，闸门改 `max(基线, 历史最高)`，拒绝文案点明拦截方与两侧版本；成功日志也改印有效下限 | `tools/panel-meta.mjs:39 / 79`、`build-workshop-panel.mjs` |
+| **R4**（补用户原始诉求） | 面板常开时清单不刷新：只有「上传弹窗 + 有 pending」才 15s 轮询，其余时候必须手点刷新 | 加**仅 `visible` 时**生效的 5 分钟兜底刷新；有更密的 pending 轮询则不叠加；已挂错误条时不自动重试 | `src/workshop/App.tsx:77`（常量）、`:731-741`（effect） |
+| **R5** | 收尾 | 本小节 + §9 勾选按实测改 | 本卡 |
+
+> **R4 与 spec 的关系**：本项为 **P1 补强**，由主理人 2026-11-28 裁定纳入本批，**不修改 spec 既有 9 条验收**（`.spec/workshop-freshness/spec.md` 文本一字未动）。
+
+```text
+$ pnpm i18n:check
+OK
+
+$ pnpm build
+✓ built in 7.46s
+
+$ pnpm test
+1..546
+# tests 546
+# pass 545
+# fail 0
+# skipped 1
+（543 → 546：R1 两条 + R3 一条；没有任何既有断言被改）
+
+$ cd src-tauri && cargo check --locked --all-targets
+CHECK_EXIT=0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.42s
+
+$ cargo test --lib
+TEST_EXIT=0
+test result: ok. 338 passed; 0 failed; 16 ignored; 0 measured; 0 filtered out; finished in 1.26s
+（336 → 338，+2 = R2 的两条锁测试）
+
+$ node tools/check-silent-paths.mjs src-tauri/windows/installer.nsi
+结果：FAIL 0 · WARN 2 · PASS
+
+$ node tools/route-c.mjs --assert-on
+on
+
+$ node scripts/check-deps.mjs --base HEAD
+PASS
+
+$ node scripts/check-silent-errors.mjs --base HEAD
+PASS
+
+$ bash scripts/check-doc-freshness.sh
+[check-doc-freshness] 通过：检查 92 条路径引用，无失效引用
+
+$ bash scripts/check-spec.sh --spec .spec/workshop-freshness/spec.md
+[check-spec] 必填字段：9/9 已填
+[check-spec] 过期时间：2026-12-28
+[check-spec] 人签：用户（2026-11-28 会话确认："我签，按卡执行"——由主理人转记，待用户过目）
+[check-spec] 本次改动文件：8 个；其中触及承重墙：0 条
+[check-spec] 通过：spec 五条判定全过（字段齐全 / 未过期 / 人签有效 / 承重墙已声明）
+
+# 测量 1：只算代码改动（返修落完、留痕还没写）
+$ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base a6b03a2
+[check-scope] 通过：8 个改动文件全部在写入范围内
+EXIT 0
+
+$ bash scripts/triage.sh --base HEAD --card docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md
+判级：slow（命中 S3 跨边界 src-tauri/src + src/workshop + tools；base=HEAD；rules=S-1.3）
+  - S3 跨边界 src-tauri/src + src/workshop + tools
+  - 规模统计：8 文件/300 行（阈值 >10 文件或 >500 行）
+
+# 测量 2：最终状态（含本节 + §9 + CHANGELOG + STATE 留痕）—— 以这条为准
+$ bash scripts/check-scope.sh docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md --base a6b03a2
+[check-scope] 通过：11 个改动文件全部在写入范围内
+EXIT 0
+
+$ bash scripts/triage.sh --base HEAD --card docs/agents/cards/2026-11-28-workshop-upload-conflict-and-refresh.md
+判级：slow（命中 S3 跨边界 src-tauri/src + src/workshop + tools；S7 规模 11 文件/460 行；base=HEAD；rules=S-1.3）
+  - S3 跨边界 src-tauri/src + src/workshop + tools
+  - S7 规模 11 文件/460 行
+  - 规模统计：11 文件/460 行（阈值 >10 文件或 >500 行）
+```
+
+（返修批跨 `src-tauri/src` + `src/workshop` + `tools` 三个桶，S3 必然命中 —— 与 T03 同因，属 slow lane 的既定形态。留痕文档把文件数从 8 推到 11，越过「>10 文件」那条线，与 §7.3 里 T04 的情形同源。）
+
+**R3 的 CLI 复测（文案改过，故重跑而不是沿用 §7.3 那三条）**
+
+```text
+# ① QA 报的"死版本"：旧基线 1.4.1 + 1.4.2 —— 现在被历史最高挡住
+$ node tools/build-workshop-panel.mjs --version 1.4.2 --meta-in <基线 1.4.1>
+拒绝产出 v1.4.2：版本号必须严格大于有效下限（基线 与 历史最高已发布版本 取较大者）
+  本次 1.4.2 必须严格大于 1.4.6（拦截方：历史最高已发布版本；基线 1.4.1／历史最高 1.4.6）
+EXIT=1
+
+# ② 同一份旧基线下 1.4.7 照常成功，且日志印的是**有效下限**（不是基线）
+$ node tools/build-workshop-panel.mjs --version 1.4.7 --meta-in <基线 1.4.1>
+  version=1.4.7  size=177169  sha256=b2b0e26090d009678ecbe48d13bbb11847ff7a3b549aaeecc7121b864a764951
+  版本闸门：> 1.4.6（历史最高已发布版本）
+EXIT=0
+
+# ③ 基线已是最新（1.4.6）时，等于也拒
+$ node tools/build-workshop-panel.mjs --version 1.4.6 --meta-in <基线 1.4.6>
+拒绝产出 v1.4.6：版本号必须严格大于有效下限（…）
+  本次 1.4.6 必须严格大于 1.4.6（拦截方：--meta-in 基线；基线 1.4.6／历史最高 1.4.6）
+EXIT=1
+```
+
+**R1 的行为证据**（同一份 fake fetch，跑两遍）
+
+```text
+有闸门：Promise.all([once(), once()]) → POST /pulls 1 次、POST /git/refs 1 次、其中一个返回 null
+无闸门：Promise.all([upload(), upload()]) → POST /pulls 2 次   ← 缺陷的形状，证明闸门不是装饰
+```
+
+**R2 的两条测试**：`panel_update_lock_excludes_second_caller`（第二次 `acquire_panel_update()` 返回 `None`）
+与 `panel_update_guard_releases_on_drop`（作用域结束即解锁、可再次抢到）。两条共用同一个全局标志位，
+用 `static PANEL_LOCK_TEST: Mutex<()>` 串行，避免 `cargo test` 多线程下自相打架。
+「不改写 `panelUpdateCheckedAt`」由**代码顺序**保证：`acquire_panel_update()` 的早返回在所有 `set_prefs` 之前。
+
+**R4 会不会带来新抖动**：结论是**不会打架，但有两个已知小代价**。
+① 与 pending 轮询**互斥**（同一条 `uploadOpen && pendingSubs > 0` 条件，谁满足谁跑），不会叠加成两条定时器；
+② 代价一：用户关掉上传弹窗的瞬间，兜底定时器重新计时（5 分钟后才第一次跑），可接受；
+③ 代价二：每次自动刷新会走 `load(true)`、短暂把刷新按钮转起来（`loading` 状态），每 5 分钟一次、持续约百毫秒 —— 有意不加遮掩，因为「它在后台拉数据」本来就该有反馈；
+④ 断网时**不自动重试**（`error !== null` 就跳过这一拍），否则每 5 分钟弹一条红条只是噪音；用户点刷新或重开面板仍会立刻重试。
+
 ---
 
 ## 8. 风险与待确认项
@@ -765,9 +889,13 @@ EXIT 0
 - [x] T02：`forkBase` 里"回落旧树继续"的代码路径**已删除**（`grep -n "PR 可能冲突" src/workshop/upload.ts` 应为空）→ 实测无输出（EXIT 1）
 - [x] T02：`mergeable_state === "dirty"` 有明确文案与出口；`uploadErrNoChange` 在**造分支之前**触发 → `UploadConflictError` + 引导条「再传一次 / 打开 PR」；无变更预判在 `POST /git/refs` 之前
 - [x] T02：新增测试覆盖 `current / merge-upstream / force / behind / diverged / no-change` 六态，且**回退后变红** → 实际覆盖八态（+ conflict / mergeable=null）；Revert 后 behind/diverged/no-change 三例红（见 §7.1）
-- [ ] T03：`grep -rn "generatedAt" src/workshop` 至少 3 处（解析 → 落盘 → 上屏），「更新于」不再用 `fetchedAt` —— **本轮未做**（T03 不在派单范围）
-- [ ] T03：`PANEL_CHECK_TTL_SECS` = `6 * 3600`，注释与常量一致；in-flight 互斥有单测或用 `cargo test --lib` 覆盖 —— **本轮未做**
-- [ ] T04：`node tools/build-workshop-panel.mjs --version 1.4.6`（旧值）必须**失败**；`--version 1.0.0` 必须失败；`--version 1.4.7` 成功且 meta.sha == zip 实算 sha —— **本轮未做**
+- [x] T03：`grep -rn "generatedAt" src/workshop` 至少 3 处（解析 → 落盘 → 上屏），「更新于」不再用 `fetchedAt` → 实测 **18 处**（全在 `src/workshop/App.tsx`）；调用点是 `ago(manifestSeconds(generatedAt, fetchedAt), locale)`，`ago(fetchedAt, locale)` 这种写法被测试禁止回潮
+- [x] T03：`PANEL_CHECK_TTL_SECS` = `6 * 3600`，注释与常量一致；in-flight 互斥有单测或用 `cargo test --lib` 覆盖 → `workshop.rs:652`；`cargo test --lib` **338 passed**（含 R2 新增的两条锁测试）
+- [x] T04：`node tools/build-workshop-panel.mjs --version 1.4.6`（旧值）必须**失败**；`--version 1.0.0` 必须失败；`--version 1.4.7` 成功且 meta.sha == zip 实算 sha → 三条均实测通过（§7.3 + R3 复测 §7.4）：`EXIT=1` / `EXIT=1` / `EXIT=0`，且 `sha256sum panel-fm.zip` 与 `meta.sha256` 逐字相同
+- [x] R1：连点/续跑撞车只发一次 → `createUploadGate()`；并发实测 `POST /pulls` 1 次（无闸门对照组 2 次）
+- [x] R2：`PANEL_UPDATE_BUSY` 互斥有测试 → `cargo test --lib` 336 → **338**（互斥 + `Drop` 解锁各一条）
+- [x] R3：`--meta-in` 旧基线不能放低版本过闸 → `HIGHEST_PUBLISHED = "1.4.6"`；基线 1.4.1 + `1.4.2` 被拒且理由里点明 `1.4.6`
+- [x] R4：面板常开时清单自动跟进 → 仅可见时 5 分钟兜底刷新，与 pending 轮询互斥、错误态不自动重试（P1 补强，不改 spec 9 条验收，见 §7.4）
 - [x] 门禁原始输出全部贴回本卡（§7.1；G4/G5 因未改 Rust 未跑，已在该节声明）
 - [x] `CHANGELOG-agent.md` 追加一行；`STATE.md` 覆盖为当前状态
 - [x] 本次教训进对应规则「陷阱」段：`docs/agents/rules/github-upload.md` §8「已知坑」新增第 7 条（OAuth 令牌缺 `workflow` scope 时 fork 永远无法被程序同步；别再用「对齐 fork」的思路修上传冲突）

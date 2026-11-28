@@ -670,6 +670,23 @@ impl Drop for PanelUpdateGuard {
     }
 }
 
+/// 抢 in-flight 锁：抢到返回 guard（drop 即解锁），抢不到返回 `None`。
+///
+/// 为什么抽成函数：命令本体要 `AppHandle`，`cargo test --lib` 里造不出来，
+/// 于是「互斥到底有没有生效」以前是**零测试**（2026-11-28 QA 对抗回归指出）。
+/// 抽出来之后，锁的语义（互斥 + `Drop` 解锁）就能被直接钉住。
+fn acquire_panel_update() -> Option<PanelUpdateGuard> {
+    PANEL_UPDATE_BUSY
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .ok()
+        .map(|_| PanelUpdateGuard)
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -729,20 +746,11 @@ pub async fn workshop_panel_autoupdate(app: AppHandle) -> Result<PanelUpdateOutc
             return Ok(out);
         }
     }
-    // in-flight 互斥：另一个调用者已经在查/在装，这次直接收工（`checked:false`，
-    // 也不写 `panelUpdateCheckedAt`）。`_guard` 负责所有提前 return 的解锁。
-    if PANEL_UPDATE_BUSY
-        .compare_exchange(
-            false,
-            true,
-            std::sync::atomic::Ordering::AcqRel,
-            std::sync::atomic::Ordering::Acquire,
-        )
-        .is_err()
-    {
+    // in-flight 互斥：另一个调用者已经在查/在装，这次直接收工（`checked:false`）。
+    // 这道判断在**所有 `set_prefs` 之前**，所以早返回不可能改写 `panelUpdateCheckedAt`。
+    let Some(_guard) = acquire_panel_update() else {
         return Ok(out);
-    }
-    let _guard = PanelUpdateGuard;
+    };
     out.checked = true;
 
     let meta = match fetch_panel_meta().await {
@@ -2687,5 +2695,50 @@ mod tests {
         assert_eq!(apply_slow_down(5), 10);
         assert_eq!(apply_slow_down(60), 60, "上限 60 秒：再慢也不能把面板拖到分钟级");
         assert_eq!(apply_slow_down(58), 60);
+    }
+
+    /// 两条锁测试都动同一个全局量，而 `cargo test` 默认多线程 —— 用互斥把它们串起来，
+    /// 否则「A 刚放锁 / B 正断言拿不到」会随机打架（毒化也照常继续，测试本身不该因此崩）。
+    static PANEL_LOCK_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// in-flight 互斥：第二个调用者必须拿不到锁。
+    ///
+    /// 为什么这条重要：`src/App.tsx`（启动后 12s）与 `PanelHost` 挂的每小时 hook 是**两个**
+    /// 调用者，撞在一起会同时下载同一个 zip、同时解包同一目录。
+    /// 命令本体要 `AppHandle`（单测里造不出来），所以这里直接钉锁的语义；而命令里
+    /// `acquire_panel_update()` 的早返回**在所有 `set_prefs` 之前** ⇒ 拿不到锁就必然
+    /// 不会改写 `panelUpdateCheckedAt`（该不该查下次，让真正跑了的那次说了算）。
+    #[test]
+    fn panel_update_lock_excludes_second_caller() {
+        let _serial = PANEL_LOCK_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let first = acquire_panel_update();
+        assert!(first.is_some(), "第一次必须能拿到锁");
+        assert!(
+            acquire_panel_update().is_none(),
+            "另一个调用者还在跑时，第二次必须拿不到锁（→ 命令回 checked:false）"
+        );
+        drop(first);
+        assert!(acquire_panel_update().is_some(), "放锁之后必须能再次拿到");
+    }
+
+    /// `Drop` 解锁：模拟「提前 return」（TTL 命中 / 取元数据失败 / 装失败）之后锁必须自动放掉。
+    ///
+    /// 不放的话一次失败就把自动更新**永久**卡死 —— 用户从此再也收不到新面板，
+    /// 而界面不会有任何提示（自动更新失败是静默的）。
+    #[test]
+    fn panel_update_guard_releases_on_drop() {
+        let _serial = PANEL_LOCK_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let _guard = acquire_panel_update().expect("首次抢锁");
+            assert!(
+                PANEL_UPDATE_BUSY.load(std::sync::atomic::Ordering::Acquire),
+                "持锁期间标志位必须是 true"
+            );
+        }
+        assert!(
+            !PANEL_UPDATE_BUSY.load(std::sync::atomic::Ordering::Acquire),
+            "guard drop 之后锁必须是开着的"
+        );
+        assert!(acquire_panel_update().is_some(), "解锁后必须能再次拿到");
     }
 }

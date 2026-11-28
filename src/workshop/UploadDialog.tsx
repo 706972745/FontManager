@@ -21,6 +21,7 @@ import {
   ALLOWED_EXTS,
   MAX_NAME,
   canMaintain,
+  createUploadGate,
   deletePluginsDirect,
   ForkBehindError,
   forkHeadSha,
@@ -38,6 +39,7 @@ import {
   type PluginForm,
   type UploadItem,
   type UploadPhase,
+  type UploadGate,
 } from "./upload.ts";
 import {
   addTakedown,
@@ -714,6 +716,9 @@ export function UploadDialog({
     );
   };
 
+  /** 上传闸门（同步布尔量，理由见 `submit` 内的注释）：同一时刻只允许一次上传在飞 */
+  const gateRef = useRef<UploadGate | null>(null);
+
   const submit = useCallback(async () => {
     if (!token || !login) {
       setAccountError(t("uploadNeedAccount"));
@@ -721,6 +726,17 @@ export function UploadDialog({
     }
     setAccountError(null);
     if (!agreed || !ready) return;
+    /**
+     * 连点 / 续跑撞车闸门（2026-11-28 QA 对抗回归实测复现）。
+     *
+     * 只靠 `busy`（`phase !== null`）不行：那是 state，要等下一帧才让按钮变灰；
+     * 同一帧里「用户手工点上传」与「fork 同步完成的自动续跑」都会进到这里，
+     * 两次 `uploadPlugins` 各开一个同内容 PR —— 合掉一个，另一个变 dirty，缺陷 1 复形。
+     * ref 是同步的，所以门用 ref 关。
+     */
+    const gate = gateRef.current ?? createUploadGate();
+    gateRef.current = gate;
+    if (!gate.enter()) return;
     setError(null);
     setBanner(null);
     // 上一轮的引导 / 冲突都收起来：这次是全新的一轮，界面不该同时挂着两条结论
@@ -792,6 +808,8 @@ export function UploadDialog({
         setError(`${t("uploadFail")} — ${String((e as Error).message)}`);
       }
     } finally {
+      // 门一定要开：抛异常也不开的话，一次失败就让上传永远被自己挡住
+      gate.leave();
       setPhase(null);
       setProgress(null);
     }

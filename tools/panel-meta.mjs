@@ -24,6 +24,21 @@ import { createHash } from "crypto";
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 
 /**
+ * 历史**已发布**的最高面板版本 —— 版本闸门的硬下限。
+ *
+ * 为什么不能只信 `--meta-in` 那份基线：它只是「registry 仓根目录里现在写着什么」，
+ * 完全可以是旧的（实测：客户端读的 release 资产是 1.4.5，仓库根那份还写着 1.4.1）。
+ * QA 2026-11-28 实测过这个洞 —— 拿 1.4.1 当基线时 `--version 1.4.2` 能过闸；
+ * 而客户端只装**严格大于**本机版本的面板（`workshop.rs` 的 `remote > local`），
+ * 装过 1.4.6 的机器永远收不到 1.4.2 ⇒ **发了个谁都装不上的死版本**。
+ *
+ * ⚠️ **每发一版手动抬一次。** 这是整条发布链路里最后一次靠人手记的地方：
+ * 想彻底去掉它得让构建脚本去读 release 列表，那要联网，而构建不该依赖网络。
+ * 忘了抬的后果不是"发错版本"，而是"下一个版本号被一个不存在的旧版挡住" —— 会当场报错，不会静默。
+ */
+export const HIGHEST_PUBLISHED = "1.4.6";
+
+/**
  * GitHub 令牌的**特征前缀**（ghp_/gho_/ghu_/ghs_ = 各类 PAT/OAuth/App 令牌，
  * github_pat_ = 细粒度 PAT）。只认前缀不认完整形状：我们要拦的是「有人把令牌
  * 贴进了构建产物」，不是校验令牌格式。
@@ -56,6 +71,22 @@ export function sha256Hex(bytes) {
 }
 
 /**
+ * 有效下限 = max(`current.version`, `HIGHEST_PUBLISHED`)。
+ *
+ * @returns {{version: string, side: "current"|"history"}|null} side 说明是哪一侧更高，
+ *   拒绝时要一起报出来 —— 否则用户不知道该更新基线还是该意识到"历史最高"挡着。
+ */
+export function effectiveFloor(current) {
+  const curVersion = typeof current?.version === "string" ? current.version.trim() : "";
+  if (!parseVersion(curVersion)) return null;
+  const vsHighest = compareVersions(curVersion, HIGHEST_PUBLISHED);
+  if (vsHighest === null) return null;
+  return vsHighest >= 0
+    ? { version: curVersion, side: "current" }
+    : { version: HIGHEST_PUBLISHED, side: "history" };
+}
+
+/**
  * 造一份 meta。**sha256 / size 只能从 `zipBytes` 现算**，函数签名里没有「传入 sha」的口子。
  *
  * @param {object} args
@@ -63,11 +94,11 @@ export function sha256Hex(bytes) {
  * @param {Buffer|Uint8Array} args.zipBytes 已经写出的 zip 字节（调用方先 writeFileSync 再传同一份 buffer）
  * @param {{version?: string}|null} args.current 线上现有 meta（registry 仓根那份 / release 资产）
  * @returns {{ok: true, meta: {version: string, sha256: string, size: number}}
- *          | {ok: false, reason: string}}
+ *          | {ok: false, reason: string, detail?: string}}
  *   reason: `version-format` 版本号不是 X.Y.Z
  *         ｜ `no-bytes`     没给字节（或给了空的）
  *         ｜ `no-current`   没给现有 meta / 它的版本号读不出来（**fail closed**：无法判定「递增」就不发布）
- *         ｜ `not-increasing` 不大于现有版本（等于也不行，见文件头）
+ *         ｜ `not-increasing` 不大于有效下限（`max(基线, 历史最高已发布)`；等于也不行，见文件头）
  */
 export function buildMeta({ version, zipBytes, current } = {}) {
   const v = typeof version === "string" ? version.trim() : "";
@@ -76,11 +107,19 @@ export function buildMeta({ version, zipBytes, current } = {}) {
   const size = zipBytes && typeof zipBytes.length === "number" ? zipBytes.length : 0;
   if (size <= 0) return { ok: false, reason: "no-bytes" };
 
-  const curVersion = typeof current?.version === "string" ? current.version.trim() : "";
-  if (!parseVersion(curVersion)) return { ok: false, reason: "no-current" };
+  const floor = effectiveFloor(current);
+  if (!floor) return { ok: false, reason: "no-current" };
 
-  const order = compareVersions(v, curVersion);
-  if (order === null || order <= 0) return { ok: false, reason: "not-increasing" };
+  const order = compareVersions(v, floor.version);
+  if (order === null || order <= 0) {
+    const who =
+      floor.side === "current" ? "拦截方：--meta-in 基线" : "拦截方：历史最高已发布版本";
+    return {
+      ok: false,
+      reason: "not-increasing",
+      detail: `本次 ${v} 必须严格大于 ${floor.version}（${who}；基线 ${current.version.trim()}／历史最高 ${HIGHEST_PUBLISHED}）`,
+    };
+  }
 
   return { ok: true, meta: { version: v, sha256: sha256Hex(zipBytes), size } };
 }
@@ -123,5 +162,5 @@ export const REASON_TEXT = Object.freeze({
   "version-format": "版本号必须是 X.Y.Z（三段数字）",
   "no-bytes": "没有拿到 zip 字节，无法现算 sha256",
   "no-current": "读不到线上现有版本号（--meta-in），无法判断是否递增 —— 拒绝产出",
-  "not-increasing": "版本号必须严格大于线上现有版本（等于也不行，见 panel-meta.mjs 文件头）",
+  "not-increasing": "版本号必须严格大于有效下限（基线 与 历史最高已发布版本 取较大者）",
 });

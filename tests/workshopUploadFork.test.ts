@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
+  createUploadGate,
   ForkBehindError,
   UploadConflictError,
   UploadMessage,
@@ -35,6 +37,10 @@ const UP_TREE = "up-tree-sha";
 const FORK_SHA = "fork-main-sha";
 const FORK = `/repos/${LOGIN}/Manager-Workshop`;
 const UP = "/repos/706972745/Manager-Workshop";
+
+/** 读仓库里的源文件（用于「组件真的把闸门接上了」这种结构性断言） */
+const root = new URL("../", import.meta.url);
+const read = (p: string) => readFileSync(new URL(p, root), "utf8");
 
 interface Call {
   method: string;
@@ -286,4 +292,59 @@ test("mergeable_state 一直是 null（异步没算完）→ 不报错、不误�
     assert.equal(out.prNumber, 7, "算不出 mergeable_state 不该让上传失败");
     assert.equal(count(calls, "GET", `${UP}/pulls/7`), 3, "最多问 3 次就收工");
   });
+});
+
+/**
+ * 连点双发（2026-11-28 QA 对抗回归实测：两个并发 `uploadPlugins` → `POST /pulls` 两次）。
+ *
+ * 触发窗口很窄但不是理论值：用户从浏览器点了「Sync fork」切回来点「上传」，
+ * 与 fork 对齐后的**自动续跑**落在同一帧里。后果正是缺陷 1 的复形：两个同内容 PR，
+ * 合掉一个、另一个立刻变 dirty。
+ *
+ * 下层（`uploadPlugins`）不设防是有意的 —— 它是「一次上传」的纯流程，防连点是上层
+ * 交互的职责。所以这里同时钉两件事：**没有闸门时确实会双发**（证明闸门不是装饰），
+ * **有闸门时只发一次**（证明闸门有效）。
+ */
+test("并发连点：闸门在，只开一个 PR；去掉闸门确实会双发", async () => {
+  // ① 有闸门：两个并发提交只有一个能进
+  const gate = createUploadGate();
+  await withGh({ forkSha: UP_SHA }, async (calls) => {
+    const once = async () => {
+      if (!gate.enter()) return null;
+      try {
+        return await upload();
+      } finally {
+        gate.leave();
+      }
+    };
+    const results = await Promise.all([once(), once()]);
+    assert.equal(count(calls, "POST", `${UP}/pulls`), 1, "并发两次只能开一个 PR");
+    assert.equal(count(calls, "POST", `${FORK}/git/refs`), 1, "只能建一条上传分支");
+    assert.equal(results.filter((r) => r === null).length, 1, "第二个必须被闸门挡掉（拿到 null）");
+    assert.equal(results.filter((r) => r !== null).length, 1);
+  });
+
+  // ② 没有闸门：下层确实会双发 —— 这才是"必须在上层设防"的理由
+  await withGh({ forkSha: UP_SHA }, async (calls) => {
+    await Promise.all([upload(), upload()]);
+    assert.equal(count(calls, "POST", `${UP}/pulls`), 2, "无闸门时下层会各开一个 PR（缺陷复形）");
+  });
+
+  // ③ 门要能反复开关：一次失败（异常路径）不能把上传永久挡住
+  assert.equal(gate.enter(), true);
+  gate.leave();
+  assert.equal(gate.enter(), true, "放门之后必须能再次进入");
+  gate.leave();
+  assert.equal(gate.enter(), true);
+  assert.equal(gate.enter(), false, "进门未放门时第二次必须被挡");
+  gate.leave();
+});
+
+test("上传弹窗把闸门接在 submit 入口（不是只靠按钮 disabled）", () => {
+  const dlg = read("src/workshop/UploadDialog.tsx");
+  assert.match(dlg, /const gateRef = useRef<UploadGate \| null>\(null\)/);
+  assert.match(dlg, /if \(!gate\.enter\(\)\) return;/, "进入即抢门，抢不到直接放弃");
+  assert.match(dlg, /gate\.leave\(\)/, "finally 里必须放门（异常也要放）");
+  // 自动续跑走的是同一个 submit，所以同一道门管着它
+  assert.match(dlg, /resumedAt\.current = resumeAt;[\s\S]{0,80}void submit\(\);/);
 });

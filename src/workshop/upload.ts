@@ -310,6 +310,39 @@ export class UploadMessage extends Error {
 }
 
 /**
+ * 上传闸门：同一时刻只允许**一次**上传在飞。
+ *
+ * 为什么不能只靠按钮的 `disabled`（那是 state，`phase !== null` 要等下一帧才生效）：
+ * 同一帧里「用户从浏览器同步回来点了上传」与「fork 对齐后的自动续跑」都可能走到
+ * `uploadPlugins`，于是**两个内容相同的 PR 同时被开出来** —— 合掉一个，另一个立刻
+ * `mergeable_state: dirty`，正是缺陷 1 的复形（QA 2026-11-28 用并发实测复现：
+ * `POST /pulls` 两次、`POST /git/refs` 两次）。
+ *
+ * 所以门必须由**同步**的布尔量关，而不是渲染状态。放进 `finally` 里开，
+ * 抛异常也要开（否则一次失败就让上传永远被自己挡住）。
+ */
+export interface UploadGate {
+  /** 抢门：`false` = 已经有一次在上传，本次应当直接放弃 */
+  enter(): boolean;
+  /** 放门：必须在 `finally` 里调用 */
+  leave(): void;
+}
+
+export function createUploadGate(): UploadGate {
+  let busy = false;
+  return {
+    enter: () => {
+      if (busy) return false;
+      busy = true;
+      return true;
+    },
+    leave: () => {
+      busy = false;
+    },
+  };
+}
+
+/**
  * 「你的 fork 落后，而本软件没有权限替你同步」。
  *
  * 这是**可恢复**的失败，不是故障：用户自己的浏览器里 GitHub 有原生的 Sync fork，

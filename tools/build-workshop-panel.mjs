@@ -25,7 +25,7 @@ import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from "f
 import { deflateRawSync } from "zlib";
 import { dirname, join, relative, resolve } from "path";
 import { fileURLToPath } from "url";
-import { buildMeta, REASON_TEXT, scanArtifacts, sha256Hex } from "./panel-meta.mjs";
+import { buildMeta, effectiveFloor, REASON_TEXT, scanArtifacts, sha256Hex } from "./panel-meta.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
@@ -220,6 +220,8 @@ if (!versionArg) {
   const built = buildMeta({ version: versionArg, zipBytes: zip, current });
   if (!built.ok) {
     console.error(`拒绝产出 v${versionArg}：${REASON_TEXT[built.reason] ?? built.reason}`);
+    // detail 里带具体数字（基线 / 历史最高 / 本次），拒绝时才知道该改哪一格
+    if (built.detail) console.error(`  ${built.detail}`);
     process.exit(1);
   }
   const metaPath = join(outDir, "panel-fm-meta.json");
@@ -228,5 +230,10 @@ if (!versionArg) {
   console.log(
     `  version=${built.meta.version}  size=${built.meta.size}  sha256=${built.meta.sha256}`,
   );
-  console.log(`  版本闸门：必须 > ${current.version}（线上现有）`);
+  // 打印**有效下限**而不是基线：基线可能是旧的（实测仓根那份比线上落后 4 个版本），
+  // 只印 "> 1.4.1" 会让人误以为 1.4.2 也能发 —— 真正拦它的是历史最高 1.4.6。
+  const floor = effectiveFloor(current);
+  console.log(
+    `  版本闸门：> ${floor?.version ?? "?"}（${floor?.side === "current" ? "--meta-in 基线" : "历史最高已发布版本"}）`,
+  );
 }
