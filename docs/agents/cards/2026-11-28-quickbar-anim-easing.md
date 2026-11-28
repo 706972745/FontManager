@@ -8,14 +8,16 @@
 - 写入范围：`src/lib/useQuickbarDock.ts`, `src/lib/quickbarAnim.ts`, `tests/quickbarAnim.test.ts`
 - 允许新增：`docs/agents/cards/2026-11-28-quickbar-anim-easing.md`
 - S8=否（本轮未发生顶格重试）
-- 验收标准：(1) 窗口高度动画的缓动由手写 `1-(1-t)^3` 换成**与设计语言同源**的 `cubic-bezier(0.4,0,0.2,1)`（`src/design/tokens.css:108` 的 `--ease-std` 同款），JS 侧新增纯函数并有单测锁住「与令牌数值一致」，**不新增第四条曲线**；(2) 往返时长 `ANIM_MS` 由 200 提到 280，且**必须与 (1) 成对**——单独换曲线不降低峰值位移（实测 200ms + 新曲线：窗口 216.3 / **内容 276.2**，内容轨反而比现状的 264.4 更差）；(3) LEAD 由「把内容压进 155ms」改为**相位延迟**（内容晚 45ms 起跑、跑满同样 280ms），总时长 = 280+45 = 325ms；改动后 `leadNormalized` 的**既有 7 条断言必须原样通过**（新语义下 `leadNormalized(1,D,L)` 仍为 1、起点前仍为 0、仍单调）；(4) 量化达标：Δ=980 逻辑 px、60fps 下**单帧最大位移 ≤ 170 逻辑 px**（现状窗口 225.2、内容轨 264.4；实测改后两条轨 153.7 / 155.4），且 45ms 处**窗口高度**从 523.8 降到 ≈76（「长出来却全透明」的空档缩 85%）、内容从**零斜率**起步（50/67/83ms 分别 0.7/14.4/52.1 px，现状 92/356/562）。**注意：相位延迟的定义就是滞后轨前 45ms 为 0，那 45ms 仍在**，消失的是「停一下再窜出去」里的后半段，验收时不许按「前 45ms 必须有位移」判；(5) 圆角不变量不变：窗口高度**始终 ≥** 内容高度（展开窗口轨领先、收起内容轨领先），`.qb-frame` 的内缩仍按**内容**高度算（`useQuickbarDock.ts:560-566` 原样不动）；(6) 减弱动效（`motionReduced()` → `durationMs=0`）仍走 `:581` 的一帧到位分支，行为逐字不变；(7) 所有兜底超时（`finishTimer` / `zeroGuard` / `healGeometry` / `queueToggle`）随常量自动放宽，不许手改数值。
+- 验收标准：(1) 窗口高度动画的缓动由手写 `1-(1-t)^3` 换成**与设计语言同源**的 `cubic-bezier(0.4,0,0.2,1)`（`src/design/tokens.css:108` 的 `--ease-std` 同款），JS 侧新增纯函数并有单测锁住「与令牌数值一致」，**不新增第四条曲线**；(2) 往返时长 `ANIM_MS` 由 200 提到 280，且**必须与 (1) 成对**——单独换曲线不降低峰值位移（实测 200ms + 新曲线：窗口 216.3 / **内容 276.2**，内容轨反而比现状的 264.4 更差）；(3) LEAD 由「把内容压进 155ms」改为**相位延迟**（内容晚 45ms 起跑、跑满同样 280ms），总时长 = 280+45 = 325ms；改动后 `leadNormalized` 的**既有 7 条断言必须原样通过**（新语义下 `leadNormalized(1,D,L)` 仍为 1、起点前仍为 0、仍单调）；(4) 量化达标：Δ=980 逻辑 px、60fps 下**单帧最大位移 ≤ 170 逻辑 px**（现状窗口 225.2、内容轨 264.4；实测改后两条轨 153.7 / 155.4），且 45ms 处**窗口高度**从 523.8 降到 ≈76（「长出来却全透明」的空档缩 85%）、内容从**零斜率**起步（50/67/83ms 分别 0.7/14.4/52.1 px，现状 92/356/562）。**注意：相位延迟的定义就是滞后轨前 45ms 为 0，那 45ms 仍在**，消失的是「停一下再窜出去」里的后半段，验收时不许按「前 45ms 必须有位移」判；(5) 圆角不变量不变：窗口高度**始终 ≥** 内容高度（展开窗口轨领先、收起内容轨领先），`.qb-frame` 的内缩仍按**内容**高度算（`animateHeight` 里的 `writeFrameBox`，原样不动）；(6) 减弱动效（`motionReduced()` → `durationMs=0`）仍走 `animateHeight` 开头那条「一帧到位」分支，行为逐字不变；(7) 所有兜底超时（`finishTimer` / `zeroGuard` / `healGeometry` / `queueToggle`）随常量自动放宽，不许手改数值。
 - 证据要求：跑 `pnpm i18n:check`（G1）、`pnpm build`（G2）、`pnpm test`（G3）贴**原始输出**（G2 必须出现 `✓ built in`；G3 必须 `fail 0` 且 **tests 总数 ≥ 548、pass ≥ 547**——基线 `tests 548 / pass 547 / skipped 1`，本卡新增用例后应只增不减，见手册 M7 单调性）；`bash scripts/check-scope.sh docs/agents/cards/2026-11-28-quickbar-anim-easing.md`（M1）；`node scripts/check-silent-errors.mjs --base HEAD`（M2/M3）；`node scripts/check-deps.mjs --base HEAD`（M6）。**不跑 G4/G5**：本卡不碰 Rust；**不跑 G6/G7**：不碰安装器与路线 C（理由写在 §5 末尾，不许沉默跳过）。
 - 禁止：新增/升级依赖 / 改 DTO.schema / 动 `src/design/tokens.css` 与 `src/design/springs.ts`（LB-07，需 slow + 人工批准，本卡走 fast 所以绕开）/ 动 `src/app.css` / 动 `src-tauri/**` / 动 `fontStore.ts`（LB-02）/ 删除或改写任何守卫与提前返回（`animating` / `mutating` 闸门、`visibilityState` 短路、`zeroGuard`、`finishTimer`、`healGeometry`）/ 顺带整理「看起来也能优化」的其他代码 / 任何未列文件
 - 越界后果：任务整体打回（M1 机械检查）
 
 ## 1. 背景与实证（诊断 + QA 复核后的口径）
 
-现场：`src/lib/useQuickbarDock.ts:537-689` 的 `animateHeight` 是 **rAF 逐帧 + 每帧一次 `win.setSize()`** 的手写高度动画；全程 200ms（`:33` `ANIM_MS`）、纯 ease-out cubic（`:672`/`:676`）、LEAD 45ms（`:536`）。
+现场（**改动前**的形态）：`src/lib/useQuickbarDock.ts` 的 `animateHeight` 是 **rAF 逐帧 + 每帧一次 `win.setSize()`** 的手写高度动画；全程 `ANIM_MS = 200`、两处纯 ease-out cubic `1 - Math.pow(1 - t, 3)`（窗口轨与内容轨各一处）、LEAD 45ms。
+
+> 引用口径：本卡的代码位置一律按**函数名/符号**指认，不再写行号。原因：搬常量（`ANIM_MS`/`ANIM_LEAD_MS` 进 `lib/quickbarAnim.ts`）让 hook 整体位移了近 20 行，行号引用在这种改动里必然失效——本卡已经因行号踩过一次（见 §5 的 S7 一轮）。
 
 三处结构性问题（按对观感影响排序）：
 
@@ -44,7 +46,7 @@
 
 - `quickbarAnim.ts` 新增纯函数 `standardEase(x: number): number`，实现 `cubic-bezier(0.4, 0, 0.2, 1)`：先牛顿迭代解 `Bx(t)=x`，不收敛再二分兜底（解法直接照 `window_morph.rs:49-87`，误差 ≤1e-5）。端点必须精确返回 0 / 1，非有限输入返回 0，越界输入 clamp。
 - 曲线**不放 `src/design/springs.ts`**：那是 LB-07 承重墙，取 S1 → slow + 人工批准，本卡走 fast 故绕开。代价是 JS 侧多一份数值副本，**用单测锁住**（见 ③ 的「令牌一致性」用例）：读 `tokens.css` 正则取 `--ease-std` 的四个控制点，与 `standardEase` 内的常量逐字比对，不一致即红。这条测试替代的是「不许写死数字」的人工纪律。
-- `useQuickbarDock.ts:672` / `:676` 两处 `1 - Math.pow(1 - w, 3)` → `standardEase(w)`。
+- `animateHeight` 的 `step()` 里两处 `1 - Math.pow(1 - w, 3)`（窗口轨、内容轨）→ `standardEase(w)`。
 - `ANIM_MS` 200 → **280**（`:33`）。**必须与曲线同批落地**：总行程与时长不变时，换曲线只挪峰值位置、不降峰值 —— 实测（200ms + standard）窗口 216.3、**内容 276.2**，内容轨反而比现状的 264.4 更差。（首版卡里写的「225 → 245」是错的：245 是老曲线在 200ms 的斜率上界 `980×16.67/200×3`，不是新曲线的结果。）280 而不是 300 的理由：300 会把总时长推到 345ms，热键/悬停的响应感明显变钝；280 的逐帧峰值 153.7/155.4 已达成目标且总时长 325ms ≈ Windows/MORPH 的 300ms 档。
 
 ### ② LEAD：从「压缩」改成「相位延迟」（`src/lib/useQuickbarDock.ts` + `src/lib/quickbarAnim.ts`）
@@ -78,7 +80,7 @@ tf       = shrinking ? pLead : pLag                   // 内容轨
 
 ### ④ 明确不改的（写出来防止后续「顺手」）
 
-- 不动 `writeFrameBox` / `frameGlowInset` / `--qb-inset` 口径（`:560-566`、`:82-84`）：内缩按内容高度算这一条是白片事故的修正，`frameGlowInset` 恒 0 是 2.7.6 砍阴影的结果，都与本卡无关。
+- 不动 `writeFrameBox` / `frameGlowInset` / `--qb-inset` 口径（都在 `animateHeight` 内）：内缩按内容高度算这一条是白片事故的修正，`frameGlowInset` 恒 0 是 2.7.6 砍阴影的结果，都与本卡无关。
 - 不动 `.qb-frame` 的任何 CSS 过渡（`app.css:6315-6317`、`:6400-6402`）：它们只过渡 bg/border，`data-anim` 期间还全关，不参与高度。
 - 不动 `QuickBar.tsx` 的 `frameStyle`（`:891-896`）：QA 复核把「React 清掉行内 height 导致一帧撑开」降级为**待验证的脆弱点**（机制成立但「必然被绘制」不成立：rAF 回调总在同一帧 paint 之前，每帧都会重写）。**本卡不修它**，理由：修法要动 `motion.div` 的 style 语义，风险大于收益，且无抓帧证据。验证方法留在 §7。
 - 不动 `window_morph.rs`（原生形变已达顺滑基线）；不动 `window_dock.rs` 常量。
@@ -167,13 +169,13 @@ dist/assets/tray-CijOR5OJ.js                                          9.06 kB �
 dist/assets/setup-C2xfRGbY.js                                        19.69 kB │ gzip:   7.72 kB
 dist/assets/workshop-D678hFNx.js                                    206.82 kB │ gzip:  64.25 kB
 dist/assets/springs--t91Wian.js                                     328.32 kB │ gzip: 105.64 kB
-dist/assets/main-WHA5sLAx.js                                      1,332.05 kB │ gzip: 393.86 kB
+dist/assets/main-sD20GhQt.js                                      1,332.06 kB │ gzip: 393.87 kB
 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options#output-manualchunks
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 5.73s
+✓ built in 6.01s
 EXIT=0
 ```
 
@@ -188,16 +190,18 @@ EXIT=0
 # cancelled 0
 # skipped 1
 # todo 0
-# duration_ms 5139.744
+# duration_ms 5811.4253
 EXIT=0
 ```
 
 ### M1 `bash scripts/check-scope.sh docs/agents/cards/2026-11-28-quickbar-anim-easing.md`
 
 ```text
-[check-scope] 通过：4 个改动文件全部在写入范围内
+[check-scope] 通过：3 个改动文件全部在写入范围内
 EXIT=0
 ```
+
+> M1 的计数口径跟着工作区走：卡自身是 `M` 时它会数出 4 个（卡 + 3 个代码文件），卡入库后就是 3 个。两种状态都通过——**计数差异来自卡本身，不是越界**。
 
 ### M2/M3 `node scripts/check-silent-errors.mjs --base HEAD`
 
@@ -259,17 +263,38 @@ TRIAGE_EXIT=1
 
 > 口径说明（不许含糊过去）：两轮多出来的行数就是**本卡自身**（未跟踪文件全文计入 S7，`triage.sh` 的设计如此）。**代码 + 测试只有 3 文件 / 496 行**（`quickbarAnim.ts` 185 + `useQuickbarDock.ts` 70 + `quickbarAnim.test.ts` 241），本身不超 500 阈值——是任务卡自己把总量顶过了线。
 > 处置（主理人裁决，2026-11-28）：把**任务卡单独提交进 HEAD**（纯文档，不含任何代码），再从新 HEAD 复跑。这不是压行数、也不是删证据换绿灯——卡原样入库、可 review；只是把它从「未跟踪的新增文件」变成「已存在的治理载体」，判级量的就回到代码本身。**工程师曾试图把 §5 的 G1/G2 截成 tail 把总量压到 483 行，已明确回退（那是拿证据粒度换门禁）。**
+> 过程留痕（审计用）：本轮工程师两次**并发写坏本卡**——① `git checkout HEAD -- <本卡>` 覆盖了主理人未提交的修订（内容由主理人按自己的记录逐段重建，无信息丢失）；② 主理人提交后又在同一段落上并发编辑。已当场叫停其一切卡内编辑与 git 操作，收尾由主理人一人完成。**代码与门禁结论未受影响**（两次都只波及本卡文本）。
 
 **第三轮 —— 卡已入库，定稿口径**：
 
 ```text
-（卡入库后复跑，见下方 insert）
+=== 判级复跑 ===
+判级：fast（未命中 S1–S12；diff 3 文件/496 行；base=HEAD；rules=S-1.3）
+  - 注：S8=否（任务卡声明，未触发顶格重试）
+TRIAGE_EXIT=0
+
+=== git diff --numstat ===
+172	13	src/lib/quickbarAnim.ts
+45	25	src/lib/useQuickbarDock.ts
+240	1	tests/quickbarAnim.test.ts
+
+=== git status --short ===
+ M src/lib/quickbarAnim.ts
+ M src/lib/useQuickbarDock.ts
+ M tests/quickbarAnim.test.ts
 ```
+
+> 这一轮的采集时刻：卡已提交（`3ca3c4a`）、工作区只有 3 个源码/测试文件被改。
+> `496` 行 = 185 + 70 + 241，全部是代码与测试；卡本身 0 行（未改）。
+> 也就是说「曲线与时长必须成对」这道保险现在**在代码里**（`QUICKBAR_ANIM_MS` 被单测直接吃，
+> 改动即触发护栏），不再依赖本卡的篇幅。
 
 ### M11 `bash scripts/check-doc-freshness.sh`
 
 ```text
-（卡入库后补跑）
+[check-doc-freshness] 巡检文档：3 个（AGENTS.md docs/agents/rules/github-upload.md docs/agents/rules/render-guard.md）
+[check-doc-freshness] 通过：检查 92 条路径引用，无失效引用
+M11_EXIT=0
 ```
 **未跑的门禁与理由**（按 AGENTS.md「别虚报绿灯」要求显式声明）：G4（`cargo check`）与 G5（`cargo test`）——本卡 diff 不含任何 `src-tauri/**` 文件，Rust 编译产物与测试集合不变；G6（安装器静默路径）与 G7（路线 C 开关）——不碰 `installer.nsi`、不碰路线 C 判定代码。
 
@@ -288,19 +313,20 @@ TRIAGE_EXIT=1
 ## 7. 未做但已记录（不在本卡范围）
 
 - **`QuickBar.tsx:891-896` 的 `frameStyle` bar 分支**：`setBar(null)` 后 React 可能把 `writeFrameBox` 刚写的行内 `height` 清成 `''`（`.qb-frame` 是 `motion.div`，走普通 style diff），理论上有一帧「面板按窗口高度撑开」。**机制成立、是否被绘制未证**。验证方法：在 `writeFrameBox` 里记 `frameEl.style.height` 与 `getBoundingClientRect().height`，展开 20 次比对是否有单帧二者不相等；或临时给 `.qb-frame` 加 `outline: 2px solid red` 抓帧。证实后再另开卡（改法应走 ref 管理，不破坏 framer-motion 的 opacity 链）。
-- **收起落点 34px 处的内容切换**（`useQuickbarDock.ts:850-866` 的 done 回调把 `.qb-content` 换成 `.qb-dockbar`）：几何落定后 1~2 帧「整块换脸」。收成细线那条路是刻意把换装搬到屏幕外（`:752-786`），hint 这条没有。修法是给 `.qb-dockbar` 加 120ms 淡入（`app.css`）——**属 CSS 侧改动，另开卡**。
-- **「收起不流畅」若指整段**：`HINT_HOLD_MS=1000`（`:100`）的停留 + 180/70/160 三段滑出（`:765-786`）占整个收起过程的大头（≈1.6s）。那是 2026-11 的产品设计取舍，**不是缺陷**，本卡不动。若用户在真机验收后仍觉得「收起慢」，要讨论的是 `HINT_HOLD_MS`，另开卡。
+- **收起落点 34px 处的内容切换**（`collapse()` 的 done 回调把 `.qb-content` 换成 `.qb-dockbar`）：几何落定后 1~2 帧「整块换脸」。收成细线那条路是刻意把换装搬到屏幕外（`shrinkToBar` 的三段 morph），hint 这条没有。修法是给 `.qb-dockbar` 加 120ms 淡入（`app.css`）——**属 CSS 侧改动，另开卡**。
+- **「收起不流畅」若指整段**：`HINT_HOLD_MS`（1000ms）的停留 + `shrinkToBar` 的三段 morph（180/70/160ms）占整个收起过程的大头（≈1.6s）。那是 2026-11 的产品设计取舍，**不是缺陷**，本卡不动。若用户在真机验收后仍觉得「收起慢」，要讨论的是 `HINT_HOLD_MS`，另开卡。
 - **rAF + 每帧 IPC 的天花板**：60fps + 每帧一次 `setSize` 这条路的最低峰值就是 ~150 px/帧；要追平原生 morph（11ms 一拍、单拍 97 px）需把高度动画搬到 Rust，但那样 DOM 内容无法逐帧跟随，LEAD 机制失效，属重构级课题。
 - 本卡**未**改 `STATE.md` / `CHANGELOG-agent.md`（不在写入范围），收口后由主理人在下一张卡里补记。
 
 ## 8. 收工核对
 
-- [x] `ANIM_MS` 200 → 280（`:33`）
-- [x] 两处 `1-(1-t)^3` → `standardEase`（`:672`/`:676`）
+- [x] `ANIM_MS` 200 → 280（常量已搬进 `lib/quickbarAnim.ts` 的 `QUICKBAR_ANIM_MS`，由 hook 与单测共用）
+- [x] 两处 `1-(1-t)^3` → `standardEase`（`animateHeight.step()` 内的窗口轨与内容轨）
 - [x] LEAD 改为相位延迟（`leadNormalized` 语义 + 总时长 `durationMs+lead`）
 - [x] `standardEase` 纯函数 + 6 组新用例；现有 3 个用例断言一字未改且全绿
-- [x] G1/G2/G3/M1/M2-M3/M6 原始输出贴 §5；G3 `tests ≥ 548 / pass ≥ 547 / fail 0`
-- [ ] 判级 `fast`，未命中 S1–S12；未碰 LB-07 / app.css / src-tauri / fontStore
+- [x] **帧位移护栏真的锁住「曲线必须与时长成对」**：QA 变异测试把 `QUICKBAR_ANIM_MS` 改回 200 → `not ok 9 ... 展开窗口轨单帧峰值 216.3px`，`# fail 1`（修前这道护栏吃的是测试里的字面量 280，改产品常量照样全绿 = 假护栏）
+- [x] G1/G2/G3/M1/M2-M3/M6/M11 原始输出贴 §5；G3 `tests 554 / pass 553 / fail 0`
+- [x] 判级 `fast`（3 文件 / 496 行），未命中 S1–S12；未碰 LB-07 / app.css / src-tauri / fontStore
 - [x] 守卫与兜底一个没删：`animating`/`mutating` 闸门、`visibilityState` 短路、`zeroGuard`、`finishTimer`、`healGeometry`、`writeFrameBox` 内缩口径
-- [x] 独立复核（`software-qa-engineer`）结论已并入
+- [x] 独立复核（`software-qa-engineer`）两轮结论已并入（Round 1「有条件通过」的 P1/P2-5 已修并二次验证；Round 2「通过」）
 - [ ] 用户真机验收（§6 五条）
