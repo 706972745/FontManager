@@ -542,3 +542,22 @@ QA 报告 `docs/qa/phase1-acceptance-2026-11-26.md` 给「有条件通过」，5
 **踩到的坑（留给下一次）**：`check-scope.sh` 只认 `- 允许新增：` 这个字段名，写成「允许新增/修改：」会被判越界（M1 红）；多条目用 ASCII 逗号分隔（`、` 不会被拆开）。
 
 
+## 2026-11-28 · 速览动画改裁切框（不再每帧改窗口尺寸）+ 修展开闪一下 + 发版 2.8.6
+
+**做了什么**
+
+- **用户第三轮反馈「一卡一卡，过程越快越好」** —— 前两轮（2.8.4 换曲线、2.8.5 首帧起表）改的都是「这一帧怎么算」，没改「这一帧要付多少代价」。调速览与主界面是**同一个窗口同一个 WebView**（`tauri.conf.json` 只有一个 `main` 窗口），动画期间每帧 `setSize` 会让 WebView2 重建呈现目标并整页重新合成；用户机器 2560×1600@**165Hz**，每帧预算只有 **6.1ms**（不是 60Hz 的 16.7ms）⇒ 必然超支，帧被拉长且间隔不匀。曲线怎么调都治不好。
+- **改成裁切框动画（方案 A）**：`.qb-frame` 本就是带圆角 + `overflow:hidden` + 实底的外壳、内容又被钉在满高，「面板在长」在视觉上就是「裁切框在变高」。展开时先一次 `setSize` 到最终高度（窗口透明、看不见），之后每帧只写一次裁切框高度；收起时保持满高跑完、末帧之后才缩到 34px。**每帧 0 次窗口 IPC**。时长 325ms → **180ms**（165Hz 约 30 帧），展开起点 **0px**，收起节奏不变（满高 → 34px → 1s → 细线）。顺带把「内容底边不露直角」从「靠 45ms 时序错位保证」变成结构性恒成立。
+- **修掉展开「闪一下」**（用户报：全展开 → 又收起 → 又展开）：`QuickBar.frameStyle` 原先在 bar 态把 height 写进过 `.qb-frame` 行内样式，`expand()` 的 `setBar(null)` 提交把它清成 `''`，外壳回落到 CSS 的 `height:100%` = 已被撑到满高的窗口 ⇒ 整整一帧画出完整面板。改成 React **不持有**该属性；收起态几何由 `app.css` 的 `[data-dock-phase="bar"] { height:100% }` 直接写死（`bar != null ⇒ docked === true`，该规则必然生效，所以是结构恒等而非数值巧合）。
+- **发版 2.8.6**：补齐 `CHANGELOG` 的 `[2.8.6]` 段（改前缺失，`release.yml` 会硬校验失败）与 README 中英两处「What's new / 最近更新」（改前停在 2.8.3）；公开仓只取 11 个白名单文件。
+
+**涉及文件**：`src/lib/useQuickbarDock.ts`、`src/lib/quickbarAnim.ts`、`src/components/QuickBar.tsx`、`src/app.css`、`tests/quickbarAnim.test.ts`、`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`CHANGELOG.md`、`README.md`、`STATE.md`、任务卡 `2026-11-28-quickbar-dock-clip-anim` / `2026-11-28-release-2-8-6`、spec `release-2-8-6`
+
+**自检**：G1 `OK` · G2 `✓ built in 6.61s` · G3 `554/553/0/1` · G4 `Finished 16.31s` · G5 `338 passed / 0 failed / 16 ignored` · G6 `FAIL 0 · WARN 2` · G7 `on` · M1 4 文件在范围内 · M2/M3 `PASS` · M6 `PASS` · M10 81 行 · M11 92 条无失效 · M15 `fast`（4 文件/94 行；版本号行已在先前的 `1848cf9` 提交，本次只有文档）· spec 9/9 通过 · Release run `46149929400` success（18m），5 资产 HTTP 200
+
+**踩到的坑（留给下一次）**
+
+1. **`release.yml` 硬校验 `CHANGELOG.md` 必须有 `## [X.Y.Z]` 段** —— 2.8.6 打测试包时只改了五处版本号，CHANGELOG 段与 README 更新说明都缺，发版前才发现。**抬版本号时必须一次改齐五处 + CHANGELOG 段 + README 中英两处更新说明。**
+2. **`git rev-parse public` 会报 `ambiguous argument`** —— 仓里同时有分支 `public` 与目录 `public/`，取 sha 要写 `refs/heads/public`；`git switch public` 不受影响。`git tag --list` 与 `git push` 也正常。
+3. **删掉 `frameStyle` 的 bar 分支会让 `bar` 变量变成只解构不读** → `tsconfig` 的 `noUnusedLocals` 报 TS6133 直接打断 `build`（`tsc && vite build`）。解构处一并去掉 `bar` 即可（hook 返回值不动）。
+4. **`bar` state 现在成了死输出**：10 处 `setBar(...)` 渲染侧已无人读，其中 `setPhaseBoth` 是 no-op 的两处每个收起周期白触发 1~2 次 QuickBar（含虚拟列表）重渲染 —— 清理要动 hook 契约，已记入卡 §9 待另开卡。
