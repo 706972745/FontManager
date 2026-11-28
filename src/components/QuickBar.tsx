@@ -43,7 +43,6 @@ import { useFamilyMembership } from "../lib/membership";
 import { buildFamilyMenu, copyText } from "../lib/menus";
 import { subscribeContextMenuSize } from "../lib/menuMetrics";
 import { expandQuickbarPanel, minimizeQuickbar, useQuickbarDock } from "../lib/useQuickbarDock";
-import { useInView } from "../lib/useInView";
 import { experiment } from "../lib/experiment";
 import { useWindowDrag } from "../lib/useWindowDrag";
 import { INTRO_OFF, useIntro } from "../lib/useIntro";
@@ -63,15 +62,22 @@ import {
 } from "../state/fontStore";
 
 /**
- * 速览的实验开关（§11.2）。默认值 = 现状。
+ * 速览的虚拟化参数（§11.2）。`qbOverscan` 仍是实验开关（0–20），默认 4。
  *
- * 速览有**两层**门控，实验时要分开动，否则分不清是「挂载多了」还是「提前加载了」：
- * - `overscan` 决定虚拟列表多挂几条 DOM（挂载不等于加载）；
- * - `rootMargin` 决定这些 DOM 里哪些真的去 `useFontCss` 加载字体。
- * 现在只有 `index < ANIMATED_ITEMS || inView` 的项才传非空 face，所以两层是串联的。
+ * **2026-11-28 起只剩一层门控。** 以前是两层串联：`overscan` 决定多挂几条 DOM，
+ * `rootMargin`（IntersectionObserver）决定这些 DOM 里哪些真去加载字体，
+ * 目的是「首屏几张立刻加载、其余等滚到附近再说」。
+ *
+ * 虚拟化接管之后，第二层成了纯开销：能挂载的行本来就只在视口 ± overscan（4×112 =
+ * 448px）内，迟早要进视野；而 IO 会在每次新行挂载时回调一次 `setInView(true)`，
+ * 也就是**一次额外的 React 提交** —— 滚动时一次区间变化本来已有 measure 提交，
+ * 这是第三次。去掉后「挂载即加载」，加载范围不变（仍是 448px 内），少一次提交。
+ *
+ * 注意这**不是**「滚动中不加载」：那种为了省 IPC 让预览格空着的做法在 0.9.9-24
+ * 回归过一次（`fontLoader.ts` 顶部有记录）。这里只是把「什么时候加载」的判定
+ * 完全交给虚拟列表的挂载决策，加载行为本身没有变保守。
  */
 const QB_OVERSCAN = experiment.quickbarOverscan();
-const QB_ROOT_MARGIN = experiment.quickbarRootMargin();
 /**
  * 滚动停止多久算「静止」（毫秒）。滚动期间 `.qb-body` 带 `data-scrolling="true"`，
  * CSS 靠它压掉 `.qb-item` 的 180ms hover 背景过渡；尾部静默到这个时长才摘属性，
@@ -172,21 +178,20 @@ const QuickItem = memo(function QuickItem({
   const visibleFaces = enabledFaces.length > 0 ? enabledFaces : family.faces;
   /** 与完整界面同一口径：只列出部分字重时，旁边的数字写成「1/4」而不是光一个「1」 */
   const scope = styleScope(visibleFaces, family.faces);
-  // 首屏这几张立刻加载字体；其余等滚动到附近再说，避免上千个 FontFace 一起加载
-  const [itemRef, inView] = useInView<HTMLDivElement>(QB_ROOT_MARGIN);
   /** 鼠标正悬停的字重行：卡片预览临时用它渲染，移开恢复 Regular（与完整界面一致） */
   const [hoverFaceId, setHoverFaceId] = useState<string | null>(null);
   const previewFace = family.faces.find((f) => f.id === hoverFaceId) ?? lead;
   /**
    * 速览条目同样只渲染示例文字 + `Aa`，走列表子集通道（§12）。
-   * `index < ANIMATED_ITEMS || inView` 这个门控保持原样 —— 它是「首屏几张立刻加载、
-   * 其余等滚到附近」的策略，与「加载哪份文件」无关。
+   *
+   * **挂载即加载**（2026-11-28）：这里以前是
+   * `index < ANIMATED_ITEMS || inView ? previewFace : null`，第二段靠 IntersectionObserver
+   * 判定。虚拟化之后，能挂载的行本来就落在视口 ± overscan（448px）内，迟早要进视野；
+   * 而 IO 的首次回调是一次 `setInView(true)` → 一次额外提交。滚动时一次区间变化本来
+   * 已有 measure 提交，这一次是多余的。加载范围没变，只是判定交给虚拟列表。
    */
   const listCharSet = listChars(family, sampleText, t("preview.defaultSample"));
-  const { fontFamily } = useListFontCss(
-    index < ANIMATED_ITEMS || inView ? previewFace : null,
-    listCharSet,
-  );
+  const { fontFamily } = useListFontCss(previewFace, listCharSet);
   const fontStyle = previewFace.italic ? "italic" : "normal";
   const previewWeight = previewFace === lead ? undefined : previewFace.weight;
   // 与完整界面主列表一致：优先用户输入的示例文本，否则用族名
@@ -264,7 +269,6 @@ const QuickItem = memo(function QuickItem({
 
   return (
     <Item
-      ref={itemRef}
       role="button"
       tabIndex={0}
       className="qb-item"
