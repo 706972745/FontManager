@@ -2,6 +2,10 @@
 
 > 来源：用户 2026-11-28「只要是从插件中心上传和下架，无需确认，自动同意」+「同插件上传的时候不会覆盖，不会先将原本的插件删除然后再上传放入插件库」。
 
+> **2026-11-28 10:24 用户裁决（覆盖本卡 ①②④）**：面板内容回到 **1.4.1**，只保留 ③（覆盖时先删旧目录）。
+> 直推 main（④）、去掉二次确认（①）、去掉勾选闸门（②）均已回滚 —— 源码恢复到 `fc89009`，`uploadDirectDone` 文案删除。
+> 面板以 **1.4.3** 发布（1.4.2 已被客户端记录过，版本必须递增才会触发更新）。
+
 - 通道：fast（见 §3）
 - 写入范围：`src/workshop/UploadDialog.tsx`, `src/workshop/upload.ts`, `src/workshop/i18n.ts`, `tests/workshopFreshness.test.ts`, `tests/workshopUploadUx.test.ts`
 - 允许新增：`docs/agents/cards/2026-11-28-workshop-upload-ux.md`

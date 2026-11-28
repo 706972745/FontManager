@@ -86,28 +86,13 @@ test("确认下架：以目录探测为准，宽限期只放回「其实还在�
   assert.match(api, /res\.status === 404\) return true/, "404 才算真的没了");
 });
 
-test("上传弹窗：两条成功路径都要回调 onRemoved，下架不再走二次确认", () => {
+test("上传弹窗：两条成功路径都要回调 onRemoved，待生效优先看父组件的 removedIds", () => {
   const dlg = read("src/workshop/UploadDialog.tsx");
   const fn = dlg.slice(dlg.indexOf("const removeOne"), dlg.indexOf("const author"));
   assert.equal((fn.match(/onRemoved\(id\)/g) ?? []).length, 2, "直推与 issue 两条路都要立刻隐藏");
   assert.match(fn, /\[isMaintainer, login, onRemoved, t, token\]/, "onRemoved 要进依赖数组");
   assert.match(dlg, /deleted\.includes\(dir\) \|\| removedIds\.includes\(e\.id\)/, "父组件已确认的也算待生效");
-  // 2026-11-28 用户要求「插件中心里的上传和下架不再二次确认」：
-  // 下架按钮直接调 removeOne，不再经过确认弹层；残留即视为回退。
-  assert.match(
-    dlg,
-    /void removeOne\(e\.id, dir, e\.name, ownerOf\(dir\) !== login\)/,
-    "下架按钮要直接执行",
-  );
-  assert.doesNotMatch(dlg, /askRemove/, "不得残留二次确认层");
-});
-
-test("上传弹窗：不再要求勾选「我已同意」，提交闸门只剩清单就绪", () => {
-  const dlg = read("src/workshop/UploadDialog.tsx");
-  // 2026-11-28 用户要求上传无需确认：规则仍然展示，但不再作为提交前置。
-  assert.doesNotMatch(dlg, /setAgreed|!agreed|checked=\{agreed\}/, "上传闸门里不得再出现 agreed");
-  assert.doesNotMatch(dlg, /ws-up-agree/, "勾选框的 DOM 也已移除");
-  assert.match(dlg, /if \(!ready\) return;/, "提交前置只剩「清单就绪」");
+  assert.match(dlg, /void removeOne\(target\.id, target\.dir, target\.name, target\.allowAny\)/, "确认弹窗要把 id 传下去");
 });
 
 test("文案：待生效标签与「刚刚更新」九套语言齐全", () => {
