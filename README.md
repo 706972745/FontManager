@@ -46,6 +46,8 @@ and MCP when you want your tools to join in.
 
 ## 🆕 What's new
 
+**2.8.6 — The quick panel's expand/collapse animation is rebuilt: it no longer resizes the OS window on every frame (the one thing a 165Hz display could never keep up with), so it stops stuttering and runs 45% faster — 180ms instead of 325ms; expansion now starts from 0px, and the one-frame "flash fully open" on expand is gone**
+
 **2.8.3 — The quick panel scrolls smoothly: the list no longer commits synchronously while scrolling, rows only re-render when their own data changes, and the first scroll down no longer nudges the list**
 
 **2.7.6 — The 3px royal-blue glow now travels with the window (no more fading in on the way back); maximized windows sit flush with the screen; the quick panel no longer shows its hint bar while expanding**
@@ -1055,6 +1057,8 @@ The copyright notice is kept in [LICENSE](LICENSE), as the GPL requires.
 ---
 
 ## 🆕 最近更新
+
+**2.8.6 —— 速览展开 / 收起动画重做：不再每帧改系统窗口尺寸（165Hz 屏上唯一跟不上的那件事），所以不再一卡一卡，而且快了 45%（325ms → 180ms）；展开从 0px 起，展开时「闪一下全展开」也修掉了**
 
 **2.8.3 —— 速览界面滚动更顺：列表滚动时不再同步提交渲染，一行只在自身数据变化时重绘；第一次往下滚时列表不再轻微跳位**
 
