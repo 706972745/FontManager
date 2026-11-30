@@ -1,49 +1,52 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-30 11:57（N1+N3 代码已改完、门禁全绿；等重启到新构建做真机断言）
+> 最后更新：2026-11-30 13:05（MCP 第三轮代码完成、33/33、门禁全绿；等 QA 终检后提交）
 
 ## 目标（本次会话）
 
-用户给的是 `.zfm-mcp-test/REPORT.md`：「继续未完成的工作，按你推荐的修复；先测试完成再修复」。四段都做完了：
-① 补测 4 个写入工具（10/10）→ ② 修 MCP 层 P1/P2（`8c09060`）→ ③ 修服务端 P0（`b35a75b`，真机 29 阶段 `activated=0`）→ ④ 修 N1+N3（slow 卡，人签 `IIEOzo 2026-11-30`）。
+用户先给 `.zfm-mcp-test/REPORT.md`（测试 + 修复）→ 修 MCP 层与 P0 → 打包 2.8.7 并安装 → 用户又给同事的 MCP 实测报告（修 F2–F7 +「安装位置不对」）。四段全部落地。
 
 ## 现状（一句话）
 
-P0 与 N1/N3 的代码都已落地、门禁全绿（G5 348 passed）；**只差一次「重启到新构建」来出 N1 的真机断言**。
+2.8.7 已装机（`af7e93d`）；MCP 第三轮功能面 8/8 通过、单测 33/33、门禁全绿，等 QA 终检确认后提交。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 10/10 工具实测 | ✅ | `REPORT.md` §二/§七 |
-| MCP 层 8 条验收 | ✅ | `tests/mcpTools.test.ts` 19 条 + QA 独立复核 8/8 |
-| P0 修复 | ✅ | `plan_apply`；真机 `activated=0`（旧版 130），29 阶段全绿 |
-| **N1+N3 修复** | ✅ 代码 | slow 卡 `2026-11-30-fonts-active-refresh`；spec 已签；G4/G5/G2/G3/G6/G7/M1/M2-M3/M6/M10/M15/spec 全绿 |
-| N1 真机断言 | ⏳ | 待重启到新构建后跑 `probe.mjs`（`active` 必须从 false 变 true） |
-| 注册表残留核对表 | ✅ | `.zfm-mcp-test/results/registry-residuals-review.md`（670/30/27/3，27 条均不在 `state.deactivated`） |
+| MCP 层加固（第二轮） | ✅ | `8c09060`；19 条单测 |
+| P0 快照多启副本 | ✅ | `b35a75b`；真机 `activated=0`（旧版 130） |
+| N1/N3 读路径/开关 | ✅ | `853a803`；真机 `activate → list_fonts` 读到 `active=true` |
+| 2.8.7 发版 + 安装 | ✅ | `af7e93d`；安装包 9.32 MiB、卸载登记 2.8.7 |
+| 注册表残留清理 | ✅ | 670 → 643，`.info` 的 `(2)` 条目 0 |
+| **MCP 第三轮（本卡）** | ✅ 代码 | 服务发现 19 条候选；F2–F7；15 → 16 工具；19 → 33 单测 |
+| QA 终检 | ⏳ | 等 `software-qa-engineer` 确认 4 项回归 |
 
 ## 已做决策
 
-1. **N1 修法**：写路径 `set_paths_active` 末尾用 `activation::is_active` 探针回写快照，只刷命中路径（不在 `query()` 里加开销）。真值取探针而非入参 ⇒ 失败路径不乐观置位。
-2. **N3 修法**：`upsert_api_json_dangerous` 就地只改 `dangerous` 一键，**不重写整份文件**（`startedAt`/`pid` 必须保持 —— 客户端靠它认同一实例）。
-3. **判级**：建卡时 `triage.sh` 判 fast（源码未动、看不见 LB），按红线 1 人工上抬 slow 并等人签；改完后脚本自行命中 S1，两侧闭合。
-4. **`.ttc` 部分快照非幂等**仍未修：会违背上一张卡验收第 6 条，收口需先改验收口径。
-5. 安装目录 exe 保持**本地构建的修复版**（用户选择）；原件 `fontmanager.exe.orig-2.8.6` 在位，下次正式发版覆盖。
+1. **服务发现不能靠单一位置**：环境变量 → 注册表 `InstallLocation` → 常见目录 → 盘根，共 19 条；`reg.exe` 被禁用时只记 EPERM、不阻断。
+2. **陈旧 api.json 必须跳过**：`pid` 已退出（ESRCH）不算命中，`ready` 行只报真正连上的那份——日志撒谎比没日志更坏。
+3. **字体类默认瘦身、`full:true` 取全量**（与插件类同口径）：`list_fonts` 86.6KB→17.8KB、`list_snapshots` 188KB→480B、`take_snapshot` 384B。
+4. **`apply_snapshot` 是破坏性的**：描述与返回值都要说清（快照即全集，快照外已启用字体会被停用）。
+5. **`uninstall_plugin` 必须 confirm + 路径守卫**（只删插件根下一层，先停用后删）。
+6. **判级以脚本为准**：本卡立时写 fast，`triage.sh` 实测 slow（S5 契约面 ×3 + S7 + S9），按 slow 走 spec + 人签。
+7. **spec 瘦身指标修正**：原写 ≤12KB，实测 17.8KB（`id`+`path` 每条约 120 字节），改为「≤20KB 且降幅 ≥75%」并写明保留 `id` 的理由。
 
 ## 下一步（交接）
 
-1. **重启到新构建 → 跑 N1 真机断言**（`probe.mjs`：activate → list_fonts 读 `active=true` → deactivate 复原）。
-2. **清注册表 27 条 `.info` 残留**：核对表已生成，等用户过目；必须走软件自己的停用流程，不许手删 HKCU。
-3. **发版后同步删 `mcp/README.md`「已知限制 1」**（只对已发布 2.8.6 成立）。
-4. 服务端 `rate_font` 校验（`api.rs`，LB-05）——MCP 层已拦，直连 HTTP 仍会越界删评分。
-5. `.ttc` 部分字面在册时的非幂等（需先改验收口径）。
-6. 历史 bug：注册表里有 `E://Users//…` 双斜杠与 `lib-copy\..\lib-copy` 绕路写法（`activation.rs` / `registry.rs` 归一化未覆盖），属另一个话题。
+1. **MCP 第三轮提交**（等 QA 终检）。
+2. `list_families` 仍 87.9KB（4215 个名字），要治需另开卡加分页。
+3. 服务端 `rate_font` 校验（`api.rs`，LB-05）——MCP 层已拦，直连 HTTP 仍会越界删评分。
+4. `.ttc` 部分字面在册时 apply 非幂等（需先改验收口径）。
+5. 注册表另 3 条来源不明的双斜杠路径（`E://Users//…`、`lib-copy\..\lib-copy`）——归一化历史 bug，未动。
+6. 本次按用户要求**未上传 GitHub**（无 tag、未跑 release.yml）；下次发版补 tag 与公开仓。
 
 ## 约束
 
-- 不碰 LB-01~LB-10 的其它文件；`.zfm-mcp-test/results/` 是只读证据（本次新增 `registry-residuals-review.md` / `hkcu-fonts-raw.json`）。
+- 不碰 LB-01~LB-10 的其它文件；`.zfm-mcp-test/` 是只读证据目录（已 gitignore）。
 - MCP 服务保持零依赖（只用 `node:` 内置模块）。
-- 用户真实数据根的四份 `.bak-before-w4` 备份保留（10:23）。
+- 用户真实数据根的 `.bak-before-w4` 四份备份保留（10:23）。
+- 安装目录 exe 备份链：`fontmanager.exe.orig-2.8.6` → `.prev-p0` → `.prev-n1` → 现 2.8.7。
 
 ## 上下文健康度
 
-四段闭环，报告 / 三张卡 / 变更日志口径一致。下一轮开工先读「下一步」1、2。
+四段闭环。报告 / 四张卡 / 变更日志口径一致。下一轮开工先读「下一步」1、2。

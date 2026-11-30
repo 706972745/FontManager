@@ -2,6 +2,20 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · MCP 第三轮：服务发现跨安装位置 + 同事实测报告 F2–F7（slow 卡，S5 契约面）
+
+**根因（用户点名的「安装位置不对」）**：`apiJsonCandidates()` 只有 4 个候选（`ZFM_API_JSON` / `ZFM_DATA_DIR` / `%LOCALAPPDATA%\FontManager\data` / `%APPDATA%\FontManager`）。装到 `E:\…\Desktop\FontManager` 时四个全不命中，必须手设环境变量 —— 同事报告里那句「`ZFM_API_JSON` 必需」就是它。
+
+**修法**
+
+- 候选抽成可注入纯函数 `buildCandidates()`，19 条链路：环境变量 → 注册表 `InstallLocation`（HKCU / HKLM / WOW6432Node）→ `%LOCALAPPDATA%` / `Programs` / `Program Files` → `%APPDATA%` → 桌面 / 文档 / 下载 → `盘符:\Users\<名>\Desktop\FontManager` → 盘根。`reg.exe` 被安全策略禁用时只记一行 EPERM、继续用目录候选（本机实测就是这样连上的）。
+- 陈旧 `api.json`：`pid` 已退出（`ESRCH`）不算命中，继续找下一个；`ready` 行改为报**真正连上的那份**（此前只 `existsSync`，会报陈旧路径，排障时把人带偏）。
+- 报告 F2–F7：`apply_snapshot` 描述写明破坏性 + `deactivated>0` 时给 warning 与恢复指引；服务端 REST 文案改写成 MCP 工具名（`list_fonts{query}` 等）；`list_fonts` / `list_snapshots` / `take_snapshot` 默认瘦身（86.6KB→17.8KB、188KB→480B、384B，`full:true` 取全量）；新增 `uninstall_plugin`（`confirm:true` + 路径守卫 + 先停用后删）；`install_plugin` 补「默认未启用」提示。工具数 15 → **16**。
+- 单测 19 → **33 条**，四条变异各自变红（陈旧标记 / fetch 包装 / humanizeServerError / 注册表解析两条件）。QA 独立复核功能面 8/8，并用变异实验揪出「摘掉 humanizeServerError 单测仍全绿」的缺口，已补 D/E 两条。
+- **判级纠错**：立卡时写 `fast`，`triage.sh` 实测 `slow`（S5×3 + S7 + S9）—— 契约面不等于承重墙，但同样要排期，已回填卡内。
+
+**涉及文件**：`mcp/index.mjs`、`mcp/README.md`、`mcp/package.json`、`tests/mcpTools.test.ts`、`.spec/mcp-third-round/spec.md`、`docs/agents/cards/2026-11-30-mcp-third-round.md`、`CHANGELOG-agent.md`、`STATE.md`
+
 ## 2026-11-30 · 发版 2.8.7（已装机，未上传 GitHub）
 
 - 五处版本号 2.8.6 → 2.8.7（`package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` 的 fontmanager 条目 / `CHANGELOG.md` 新段），README 中英徽章与「What's new」首条同步。
