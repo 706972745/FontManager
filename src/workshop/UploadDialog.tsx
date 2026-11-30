@@ -18,7 +18,7 @@ import { BlinkCaretInput } from "../design/primitives/BlinkCaretInput.tsx";
 import { holdBlurGuard, panelApi, probePluginDir } from "./api.ts";
 import { useGithubAuth } from "./auth.ts";
 import {
-  ALLOWED_EXTS,
+  DENIED_EXTS,
   MAX_NAME,
   canMaintain,
   createUploadGate,
@@ -1492,10 +1492,10 @@ export function UploadDialog({
                     <li
                       key={n}
                       className={`ws-up-issue ws-up-issue-${i.level === "error" ? "err" : "warn"}`}
-                      // 报的是后缀，就把白名单后缀列出来（悬停）
+                      // 报的是后缀，就说明「按后缀收不收」的规则（悬停）
                       title={
                         i.key === "uploadErrExt"
-                          ? t("uploadAllowedExt", { exts: ALLOWED_EXTS.join(" ") })
+                          ? t("uploadRefusedExt", { exts: DENIED_EXTS.join(" ") })
                           : undefined
                       }
                     >

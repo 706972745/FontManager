@@ -1,43 +1,37 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-30 22:50（v2.8.9 私有/公开仓上传 + GitHub Release 完成）
+> 最后更新：2026-11-30 23:20（插件中心随包文件类型放开，registry 侧待推送）
 
 ## 任务
 
-用户要求上传 GitHub 私人仓库，完成后按文档上传公开库，并 release。已完成 v2.8.9 版本收口、私有仓推送、公开仓白名单同步、tag 与 GitHub Release。
+用户要求：插件中心上传与软件插件系统都允许非 exe/dll 文件（任何语言写的插件都能上传），插件 ID 仍必须 `FM-XXX-XXX`，并把支持的后缀 / 语言 / 命名规则写进公开仓说明文档。随包文件策略由用户选定「黑名单：几乎全放开」。
 
 ## 现状
 
-- 私有仓 `FontManager-Private/main`：`71ca3cd`；tag `v2.8.9` 已推送。
-- 公开仓 `FontManager/main`：`a3a03e9`；tag `v2.8.9` 已推送。
-- Release：<https://github.com/706972745/FontManager/releases/tag/v2.8.9>，5 个资产，工作流 success。
-- 本机已下载 release setup 并覆盖安装，当前版本 2.8.9，健康检查正常。
+- 本仓改动完成并过门禁；registry 仓（`Manager-Workshop`）改动已在本地完成并自测通过，**未推送**。
+- 阻塞点：本机 PAT 只授权 FontManager 两仓。`git push` 到 `Manager-Workshop` → `Permission to 706972745/Manager-Workshop.git denied`；删 release 资产 → 403 `Resource not accessible by personal access token`。
+- 面板 1.4.8 已构建（177,163 B，sha256 `a0700f405908984549c66f427d8abb48ae79da01c9a6ee27a1e5628d01ac3dbc`），zip 待传 release `v1`，meta 待改。
 
 ## 已完成
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 版本 2.8.9 | ✅ | 五处版本 + CHANGELOG + README 两徽章 |
-| 私有仓上传 | ✅ | `f7b7db1..71ca3cd`，tag `v2.8.9` |
-| 公开仓上传 | ✅ | `0da8359..a3a03e9 public→main`，黑名单 grep 空 |
-| CI | ✅ | run `46436956910` success |
-| Release workflow | ✅ | run `46436967939` success |
-| Release assets | ✅ | setup 9,878,917 B；MSI + 2 runtime zip + meta，共 5 |
-| 发布包安装 | ✅ | FileVersion/ProductVersion=2.8.9；health version=2.8.9 |
+| registry 校验规则改拒绝名单 | ✅ 本地 | `validate_plugins.py` `DENIED_EXT` 6 类；`ALLOWED_EXT` 残留 0 |
+| registry 自测 | ✅ | `2 正例 + 19 反例 + 3 归属 + 4 聚合`，EXIT 0 |
+| 面板同口径 | ✅ | `DENIED_EXTS` + `uploadRefusedExt`（9 语言 178 键齐） |
+| 单测 | ✅ | `tests/workshopUploadLang.test.ts` 5/5 |
+| 文档 | ✅ | `docs/PLUGINS.md` 新章 + 共用库口径 + registry README 规则表 |
+| 门禁 | ✅ | G1 OK；G2 ✓5.46s；G3 662/661/0/1；G4 2m05s；G5 361/0/16；G6 FAIL0/WARN2；G7 on；M1 8 文件；M2/M3 PASS；M6 PASS；M10 81；M11 92/0；spec 五条全过 |
 
 ## 已做决策
 
-1. 版本号定为 **2.8.9**（v2.8.8 已存在于公开 release）。
-2. 公开分支只从 `origin/main` 复制白名单 delta，不把私有 main 的历史分歧整体覆盖公开。
-3. 不改 `release.yml` 校验；未签名发布按现有策略执行（SignPath skipped 预期）。
+1. 随包文件由「白名单」翻成「拒绝名单」，只拒 6 类（快捷方式 / 安装器 / 注册表脚本）；理由是 `.exe` 早已允许，再按后缀拦数据文件只剩误伤。
+2. 入口不放宽：仍只认主程序能启动的 `.py` / `.js` / `.mjs` / `.cjs` / `.exe`；`.dll` 只能随包。
+3. 面板版本 1.4.8（> 1.4.7，客户端按 version 比较才会更新）。
 
 ## 待办
 
-1. 用户可在 release 页下载 2.8.9，按 QA 报告复测速览收起/字体预览/API 分页。
-2. 下一批优化按文档继续：A8 需 profiling、A9 路径键、V3 CSS 拆分；A1/A2 Profiler 百分比可补。
-3. 后续发版沿用：私有 main + public 白名单提交 + tag + release workflow；不要 `git push origin main`。
-
-## 上下文健康度
-
-上传/发版闭环完整：版本→门禁→私有 push→公开白名单→CI/Release→资产 digest→下载/安装/health。无凭据入库；公开仓无治理文件。
+1. **给 PAT 加 `Manager-Workshop` 的 Contents: Read and write**，然后：① 推 registry 改动；② 传 `panel-fm.zip` 到 release `v1`（先删旧资产）；③ 改 `panel-fm-meta.json` 并推（`sync-panel-meta.yml` 会同步 meta 资产）。
+2. 推送本仓：`main` → 私有仓；公开仓走 `public` 分支（白名单：`src/workshop/*`、`docs/PLUGINS.md`、`docs/多软件共用插件库.md`、`tests/workshopUploadLang.test.ts`）。
+3. 机器陷阱：`core.quotepath` 需为 `false`，否则 `check-scope.sh`（M1）把中文路径输出成八进制转义 → 误判越界（已在 `docs/多软件共用插件库.md` 这种中文名下实测踩到）。

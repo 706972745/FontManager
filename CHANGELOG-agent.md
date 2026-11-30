@@ -2,6 +2,20 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · 插件中心放开随包文件类型（任何语言写的插件都能上传）
+
+**用户指令**：插件中心的上传与软件插件系统都允许非 exe/dll 文件；插件 ID 仍必须是 `FM-XXX-XXX`；支持的后缀、语言、命名要写进公开仓说明文档。随包文件策略由用户选定「黑名单：几乎全放开」。
+
+**根因**：主程序插件系统对插件目录里的文件类型没有任何限制（只读 `plugin.json`，入口由 `interpreter_kind()` 决定），但 registry 一直是**逐个后缀的白名单**。于是 `.pyd` / `.zip` / `.db` / `.onnx` / `.pyc` 一样样被挡在「类型不在白名单里」—— **本机能跑的插件传不进插件中心**。
+
+**改动**：registry `validate_plugins.py` 的 `ALLOWED_EXT` → `DENIED_EXT`（只拒 `.lnk` `.pif` `.scr` `.com` `.msi` `.reg`）；入口仍限 `.py`/`.js`/`.mjs`/`.cjs`/`.exe`（`.dll` 只能随包）；面板 `upload.ts` 同口径 + `DENIED_EXTS`、i18n 九语言 `uploadAllowedExt` → `uploadRefusedExt`；`docs/PLUGINS.md` 新增「上传：支持的语言与文件类型」、`docs/多软件共用插件库.md` 加口径附注、registry `README.md` 规则表同步；`selftest.py` 的 `.bat` 反例换成 `.lnk`/`.msi`，新增「.pyd/.zip/.db/.pyc/无后缀放行」正例。
+
+**证据**：registry `selftest.py` `2 正例 + 19 反例 + 3 归属 + 4 聚合` 全过；G1 OK、G2 ✓5.46s、G3 662/661/0/1、G4 Finished 2m05s、G5 361/0/16、G6 FAIL0/WARN2、G7 on、M1 通过 8 文件、M2/M3 PASS、M6 PASS、M10 81、M11 92/0、spec 五项全过；面板 1.4.8（177,163 B，sha256 `a0700f40…`）。
+
+**卡点**：本机 PAT 只对 FontManager 两仓授权，`Manager-Workshop` 推送/资产删除均 403（`Permission … denied to 706972745`）—— registry 侧改动待加权限后推送。
+
+**涉及文件**：`src/workshop/upload.ts`、`src/workshop/UploadDialog.tsx`、`src/workshop/i18n.ts`、`docs/PLUGINS.md`、`docs/多软件共用插件库.md`、`tests/workshopUploadLang.test.ts`、`.spec/workshop-upload-any-language/spec.md`、`docs/agents/cards/2026-11-30-workshop-upload-any-language.md`、`CHANGELOG-agent.md`、`STATE.md`；跨仓 `Manager-Workshop` 的 `validate_plugins.py` / `selftest.py` / `README.md` / `panel-fm-meta.json`。
+
 ## 2026-11-30 · v2.8.9 上传私有仓 / 公开仓 / GitHub Release
 
 **用户指令**：上传 GitHub 私人仓库 → 按 `docs/agents/rules/github-upload.md` 上传公开库 → release。

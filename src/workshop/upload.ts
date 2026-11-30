@@ -55,22 +55,21 @@ export const PERMS = [
 ] as const;
 
 /**
- * registry 收的文件后缀。**顺序就是提示里列出来的顺序** ——
- * 报「类型不在白名单」时把它塞进 `uploadAllowedExt` 给用户看，
- * 别让人自己回去翻文档。
+ * registry **拒绝**的随包文件后缀（2026-11-30 起由白名单改成拒绝名单）。
+ *
+ * 为什么反过来：主程序插件系统对插件目录里的文件类型没有任何限制 —— 只读 `plugin.json`，
+ * 入口由清单决定（`interpreter_kind`：py→python、js/mjs/cjs→node、其余→exe），别的文件
+ * 想放什么放什么。白名单却一路追着用户跑：Python 插件带 `.pyd`、带本地数据的带 `.db`、
+ * 跑过一次就多出 `.pyc` —— 一样样都被挡在「类型不在白名单里」，**本机能跑的插件传不进来**。
+ * `.exe` 早在 2026-11-25 就允许了，再拿「怕带可执行文件」拦数据文件只剩误伤。
+ *
+ * 现在任意后缀（含无后缀）都能传，只拒这六类：插件目录里没有正当用途，且双击即执行/改系统。
+ * 兜底是「files 逐条登记」+ 维护者合并前的人工审核，不是后缀。
+ * 口径与 registry 的 `validate_plugins.py` 的 `DENIED_EXT` 必须逐字一致。
  */
-export const ALLOWED_EXTS: readonly string[] = [
-  ".py", ".js", ".mjs", ".cjs", ".ts",
-  // 原生插件：主程序 `runtime: "exe"` 直接起进程，与脚本插件同一套 stdio 协议
-  ".exe", ".dll",
-  ".json", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".cfg",
-  ".md", ".txt", ".csv", ".tsv",
-  ".html", ".htm", ".css", ".svg",
-  ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico",
-  ".woff", ".woff2", ".ttf", ".otf",
-];
-const ALLOWED_EXT = new Set(ALLOWED_EXTS);
-/** 入口后缀：.py/.js 走解释器，.exe 是原生插件（runtime 留空即可） */
+export const DENIED_EXTS: readonly string[] = [".lnk", ".pif", ".scr", ".com", ".msi", ".reg"];
+const DENIED_EXT = new Set(DENIED_EXTS);
+/** 入口后缀：.py 走 Python、.js/.mjs/.cjs 走 Node、.exe 是原生插件（与 Rust `interpreter_kind` 同口径） */
 const ENTRY_EXT = new Set([".py", ".js", ".mjs", ".cjs", ".exe"]);
 
 /** 一个待上传的文件（path 相对插件根，不含顶层目录名） */
@@ -231,7 +230,7 @@ export function validatePlugin(form: PluginForm, files: PickedFile[]): Issue[] {
   for (const f of files) {
     if (!safeRelPath(f.path)) err("uploadErrPathUnsafe", { path: f.path });
     const ext = extOf(f.path);
-    if (!ALLOWED_EXT.has(ext)) err("uploadErrExt", { path: f.path, ext: ext || "(none)" });
+    if (DENIED_EXT.has(ext)) err("uploadErrExt", { path: f.path, ext });
     if (f.size > MAX_FILE_BYTES) err("uploadErrFileSize", { path: f.path, max: 10 });
     total += f.size;
   }
