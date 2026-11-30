@@ -2,6 +2,17 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · 2.8.7 上传两仓 + 公开仓 release
+
+- 私有 `main` `df52fe5` → `7f1c42d`（含 `docs(release)` 与卡面留痕两条），tag `v2.8.7` 指 `df52fe5`。
+- 公开 `main` `7f11c0a` → `c3ab7b3`：只带 13 个白名单文件（版本号 5 + `CHANGELOG`/`README` + 本版修复 3 + `mcp/` 3 + `tests/mcpTools.test.ts`），
+  与私有 `main` 逐字节一致；黑名单 grep 无命中；tag 重打在公开提交上，tag 树治理文件计数 0。
+- `CHANGELOG.md` 的 `[2.8.7]` 段补 MCP 段落（服务发现 19 条 / 16 工具 / 瘦身 / 破坏性告警），
+  `README.md` 中英「最近更新」首条同步补 MCP 一句 —— 理由：MCP 虽不进安装包，但进了 tag。
+- release 流水线 `46357929385` **success**，5 个资产（setup / msi / node-runtime / python-runtime / runtime-meta），
+  正文由 CHANGELOG 自动生成并附 SHA-256：https://github.com/706972745/FontManager/releases/tag/v2.8.7
+- 门禁：G1 OK / G2 6.25s / G3 587-586-0-1 / G4 13.52s / G5 348 passed / M1 3 文件 / M2-M3 M6 PASS / M10 81 行 / M11 92 条 / M15 fast / spec 通过。
+
 ## 2026-11-30 · MCP 第三轮：服务发现跨安装位置 + 同事实测报告 F2–F7（slow 卡，S5 契约面）
 
 **根因（用户点名的「安装位置不对」）**：`apiJsonCandidates()` 只有 4 个候选（`ZFM_API_JSON` / `ZFM_DATA_DIR` / `%LOCALAPPDATA%\FontManager\data` / `%APPDATA%\FontManager`）。装到 `E:\…\Desktop\FontManager` 时四个全不命中，必须手设环境变量 —— 同事报告里那句「`ZFM_API_JSON` 必需」就是它。
