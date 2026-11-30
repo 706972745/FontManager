@@ -12,7 +12,9 @@
 
 **证据**：registry `selftest.py` `2 正例 + 19 反例 + 3 归属 + 4 聚合` 全过；G1 OK、G2 ✓5.46s、G3 662/661/0/1、G4 Finished 2m05s、G5 361/0/16、G6 FAIL0/WARN2、G7 on、M1 通过 8 文件、M2/M3 PASS、M6 PASS、M10 81、M11 92/0、spec 五项全过；面板 1.4.8（177,163 B，sha256 `a0700f40…`）。
 
-**卡点**：本机 PAT 只对 FontManager 两仓授权，`Manager-Workshop` 推送/资产删除均 403（`Permission … denied to 706972745`）—— registry 侧改动待加权限后推送。
+**registry 推送**：`cc5f666..c551db3`（校验脚本 + 自测 + README），随后 `1d1aa3f` 把 `panel-fm-meta.json` 改到 1.4.8。面板 zip 先传（177,163 B，sha256 `a0700f40…`）、meta 后改：`Sync panel-fm-meta to release` run `46449787581` success，客户端读的 release 资产已返回 `version 1.4.8`；现有 3 个插件在新规则下仍通过（`FM-ADOBE-FONT` .exe / `FM-FONT-COUNT` .py / `FM-FONT-RENAME` .py）。
+
+**踩坑**：`git push` 报 403 但 API 显示 admin —— 不是令牌没权限，是 `credential.helper` 链上先命中了旧凭据；`-c credential.helper=`（空值重置）后再给新 helper 才生效。
 
 **涉及文件**：`src/workshop/upload.ts`、`src/workshop/UploadDialog.tsx`、`src/workshop/i18n.ts`、`docs/PLUGINS.md`、`docs/多软件共用插件库.md`、`tests/workshopUploadLang.test.ts`、`.spec/workshop-upload-any-language/spec.md`、`docs/agents/cards/2026-11-30-workshop-upload-any-language.md`、`CHANGELOG-agent.md`、`STATE.md`；跨仓 `Manager-Workshop` 的 `validate_plugins.py` / `selftest.py` / `README.md` / `panel-fm-meta.json`。
 

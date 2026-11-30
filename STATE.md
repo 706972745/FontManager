@@ -1,7 +1,7 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-30 23:20（插件中心随包文件类型放开，registry 侧待推送）
+> 最后更新：2026-11-30 23:45（插件中心随包文件类型放开，registry + 面板已上线）
 
 ## 任务
 
@@ -10,9 +10,9 @@
 ## 现状
 
 - 本仓改动完成并过门禁，已推私有仓 `f6b3da8`、公开仓 `7834632`（`public→main`）。
-- registry 仓（`Manager-Workshop`）改动已在本地完成并自测通过（克隆在 `E:/Users/87557/文档/wordbuddy/软件迭代/_tmp/workshop-registry`），**未推送**。
-- 阻塞点：本机 PAT 只授权 FontManager 两仓。`git push` 到 `Manager-Workshop` → `Permission to 706972745/Manager-Workshop.git denied`；删 release 资产 → 403 `Resource not accessible by personal access token`。
-- 面板 1.4.8 已构建（177,163 B，sha256 `a0700f405908984549c66f427d8abb48ae79da01c9a6ee27a1e5628d01ac3dbc`），zip 待传 release `v1`，meta 待改。
+- registry 仓 `Manager-Workshop/main`：`c551db3`（校验脚本 + 自测 + README）+ `1d1aa3f`（meta 1.4.8）。
+- 面板：release `v1` 的 `panel-fm.zip` = 177,163 B / sha256 `a0700f40…`；`panel-fm-meta.json` = 1.4.8，客户端可读；`Sync panel-fm-meta` run `46449787581` success。
+- 现有 3 个插件在新规则下全部通过（本地 `validate_plugins.py --root .`）。
 - 顺带发现：公开仓 `src/workshop/*` 长期停在 `8670ab8`（fork 同步 / 上传闸门等后续提交从未镜像），本次已随公开提交追上 main。
 
 ## 已完成
@@ -34,6 +34,7 @@
 
 ## 待办
 
-1. **拿到一把能写 `Manager-Workshop` 的令牌**（Contents: Read and write）。用户 2026-11-30 23:35 给的那把经 `GET /user` 验证返回 `401 Bad credentials`，**无效**，需重新生成（不要复用）。拿到后：① 推 registry 改动（本地克隆已改好并自测通过）；② 传 `panel-fm.zip` 到 release `v1`（先删旧资产）；③ 改 `panel-fm-meta.json` 并推（`sync-panel-meta.yml` 会同步 meta 资产）。**顺序不能反**：registry 先上，面板后发，否则新面板放行 `.pyd` 而 CI 照旧拒。没有权限时用 `E:/Users/87557/文档/wordbuddy/软件迭代/_tmp/workshop-registry-upload-rules.patch` 手工打（`git apply`，含 3 文件）。
+1. ~~registry 推送 + 面板发布~~ ✅ 已完成（上面「现状」）。
+2. 真机复验（可选）：打开插件中心 → 刷新面板，确认版本变 1.4.8；拖一个带 `.pyd` 的插件，上传前不该再报「类型不在白名单」。没有权限时用 `E:/Users/87557/文档/wordbuddy/软件迭代/_tmp/workshop-registry-upload-rules.patch` 手工打（`git apply`，含 3 文件）。
 2. ~~推送本仓~~ ✅ 私有 `f6b3da8`；公开 `7834632`（`public→main`，黑名单 0 命中）。
 3. 机器陷阱：`core.quotepath` 需为 `false`，否则 `check-scope.sh`（M1）把中文路径输出成八进制转义 → 误判越界（已在 `docs/多软件共用插件库.md` 这种中文名下实测踩到）。
