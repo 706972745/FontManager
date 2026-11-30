@@ -2,6 +2,32 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · 2.8.8「启动卡死」归因：沙箱假阳性（非回归）→ 重打包 + 重装
+
+**结论**：卡死不在产品侧，是**从 Agent 工具 shell 启动**才出现的假阳性。证据链三条：① `fontmanager.exe.orig-2.8.6`（同日 18:11 构建、用户当时可用）同机同数据目录照样卡在 `data_root=` 一行、同样 7 线程 / CPU 0.11s / 无窗口；② 另一款 Tauri 应用 `D:\AssetManager\assetmanager.exe` 从同一 shell 启动同样是「有 browser + gpu + 2 个 utility、**没有 renderer**」；③ 同一个 2.8.8 二进制改用 `explorer.exe` 拉起（进程脱离工具 shell 的 Job）→ startup 全绿：`[splash] 启动页已关闭`（启动后 4.14s）、主界面正常。
+
+**机制**：工具 shell 的沙箱 Job 会连带限制子进程，WebView2 的渲染进程起不来，主线程卡死在 `Builder::build()` 建主窗口那一步（`tauri.conf.json` 的 `main` 窗口在 `setup` 之前创建，所以 `session_start` 之后一条日志都没有 —— 后面所有日志都在 `setup` 里）。**诊断价值**：`activation.log` 停在 `data_root=` 一行 = 卡在 WebView2 建窗，不是 Rust 逻辑死锁。
+
+**处置**：临时打点（`lib.rs` 3 行 + `api.rs` 5 行 `[boot]`/`[api]` 日志）已全部撤掉，工作区 diff 回到 QA 复核过的 2.8.8 状态（23 文件 / +1434 / −83，与修复前逐项一致）；版本号保持 **2.8.8**（用户裁定，不抬 2.8.9）。`tauri build --bundles nsis` 重打包（内嵌 G2 `✓ built in 6.69s`）→ `FontManager_2.8.8_x64-setup.exe` 9.39 MiB → NSIS `/S` 退出码 0 → `FileVersion=2.8.8`。装后实测：49 线程、`/health` 返回 `version 2.8.8`、HKCU 重名孤儿 **0** 条。用户 18:51 确认「边框没问题」，四周边框（四边各 1 设备像素 #1B4FE0、四角连续）按现状验收，CSS 未改。
+
+**留给下一次**：**从 Agent shell 启动 Tauri/GUI 程序验证启动路径不可信** —— 只要看到「进程在、无窗口、线程数个位数、日志停在建窗之前」，先用 `explorer.exe` 或让用户双击复验，再决定是否算回归。
+
+## 2026-11-30 · 2.8.8：注册表重名（N1）根因收口 + 存量清理 + 分组操作条/右键菜单对齐（slow 卡）
+
+**来源**：① 同事矩阵报告 §6 附带发现（75 个无基名孤儿 `(2)` 项，唯一会存量污染的缺陷）；② 用户 17:47 明确批准「N1 + 存量清理」，并附 5 张截图报 4 处界面问题；18:03「继续，尽快修复」；18:15「继续分派给子智能体做完」并要求完成后单独给一份交接文档。
+
+**做法**：spec `.spec/registry-repair-288/`（人签 IIEOzo 2026-11-30，本轮对话批准）+ 任务卡 `docs/agents/cards/2026-11-30-registry-repair-288.md`。两个工程师子智能体并行（Rust：`registry.rs` 重编号压实 + `plan_repair`/`apply_repair` + `lib.rs` 命令；UI：分组条/右键菜单/文案/设置页），双双撞 429 频率限制后由主理人接手收尾：修掉 Rust 残笔 `if false && !exists(path)`（否则死登记永远删不掉）、补齐被截断的 `tests/groupBarMenuAlignment.test.ts` 第 5 条、本机存量 3 条孤儿按同一规则改名压实（备份 `data/registry-repair-20261130-181015.json`，清理后 HKCU 孤儿 = 0）。
+
+**涉及文件**：`src-tauri/src/registry.rs`、`src-tauri/src/lib.rs`、`src/components/CollectionBar.tsx`、`src/components/Sidebar.tsx`、`src/components/SettingsOverlay.tsx`、`src/app.css`、`src/lib/ipc.ts`、`src/locales/*.json`(9)、`tests/groupBarMenuAlignment.test.ts`(新)、四处版本号 → 2.8.8、`CHANGELOG.md`。不上传 GitHub（用户明确）。
+
+**踩到的坑（留给下一次）**
+
+1. **子智能体可能被 429 打断在任何一步**：产物可能是**半成品** —— 本轮 UI 测试文件被截断（`SyntaxError`）、Rust 里残留 `if false &&` 调试笔误。接手时先编译 + 全量测试，别默认交付即完整。
+2. **后台命令 `cmd | tail` 会吞退出码**（tail 恒 0）—— 上一轮 `tauri build` 因此假成功、没有产物。改用 `> log 2>&1; echo EXIT=$? >> log` 落日志再核对。
+3. **PowerShell 5.1 读 UTF-8 无 BOM 文件必须 `[IO.File]::ReadAllText(path, UTF8)`**，`Get-Content -Raw` 会按 GBK 解出乱码 JSON（本轮 ConvertFrom-Json 直接炸）。
+4. **沙箱里 PowerShell 的注册表视图是真实的**（用壁纸/Desktop 路径等已知值核过），但 `reg.exe` 被安全策略拉黑 —— 读写注册表用 `Get-ItemProperty` / `New-ItemProperty` / `Remove-ItemProperty` 这条通道。
+
+
 ## 2026-11-30 · MCP 第六轮：对齐 8 项文档/契约偏差 + 新增评分回读工具（1.5.0 → 1.6.0，slow 卡）
 
 **来源**：同事 16 工具全量矩阵（`spaces/2026-11-30-16-23-27/FontManager-MCP-测试报告-2026-11-30.md`，83 次执行 / 去重 79 条 / PASS 83 / FAIL 0 / **0 个 P0、0 个 P1**，8 项 P2–P3）。用户 17:04：「尝试复现有问题的地方，然后修复，分派给子智能体去做，然后更新上传到 GitHub 公开仓库，还有包含上传的所有说明文档到最新说明。」

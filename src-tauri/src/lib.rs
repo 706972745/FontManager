@@ -332,6 +332,28 @@ fn dedupe_font_library(
     Ok(scanner::dedupe_library(&dir, dry_run))
 }
 
+/// 修复字体注册表里的重名项（N1，2.8.8）。
+///
+/// `dry_run = true` 只读：返回计划（哪些改名 / 哪些删 / 哪些不动 + 中文理由），
+/// 不写注册表、不写备份。`false` 才落备份（`data/registry-repair-<时间戳>.json`）后执行。
+/// 只碰 HKCU 里带 ` (数字) ` 后缀的项；HKLM 与普通项一个字节都不动。
+#[cfg(target_os = "windows")]
+#[tauri::command]
+fn registry_repair(dry_run: bool) -> Result<registry::RepairReport, String> {
+    if dry_run {
+        registry::plan_repair()
+    } else {
+        registry::apply_repair()
+    }
+}
+
+/// 非 Windows：没有这个注册表键，直接给一句能读懂的理由，别让前端拿到空对象。
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+fn registry_repair(_dry_run: bool) -> Result<String, String> {
+    Err("字体注册表重名只有 Windows 才有（HKCU 的 Fonts 键）：当前系统不需要修复".to_string())
+}
+
 #[tauri::command]
 fn set_font_active(store: State<Store>, path: String, active: bool) -> Result<(), String> {
     let mut state = store.0.lock().map_err(|e| e.to_string())?;
@@ -4251,6 +4273,7 @@ fn run_main(context: tauri::Context<tauri::Wry>) {
             resync_library_labels,
             dedupe_font_library,
             restore_deduped_fonts,
+            registry_repair,
             scan_fonts,
             set_font_active,
             set_fonts_active,

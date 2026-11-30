@@ -1,6 +1,6 @@
 import { motion } from "motion/react";
 import { useMemo } from "react";
-import { Download, FolderOpen, Layers, Plus, Repeat, Trash2 } from "lucide-react";
+import { Download, FolderOpen, Layers, Repeat, Trash2 } from "lucide-react";
 import { ArtIcon } from "./ArtIcon";
 import { springSoft } from "../design/springs";
 import { INTRO_OFF, useIntro } from "../lib/useIntro";
@@ -15,9 +15,14 @@ import { useT } from "../lib/i18n";
  *
  * 与快照的差别，决定了这里放哪些按钮：
  *   · 快照是「某一刻字体启用状态的存档」，所以核心是切换 / 合并 / 清除；
- *   · 分组是「用户自己攒的一堆字体」，核心是**把它们用起来**（启用 / 存成快照）
- *     与**维护成员**（加入当前启用的、导出清单、删除）。
+ *   · 分组是「用户自己攒的一堆字体」，核心是**把它们用起来**（切换 / 合并 / 存成快照）
+ *     与**维护成员**（导出清单、删除）。
  *   · 分组没有「缺失文件」的概念（成员是字族名，不依赖路径），所以没有快照条那个警告按钮。
+ *
+ * 2026-11-30 用户要求删掉「+ 加入当前启用的字体」（截图红框）：分组条上放一条
+ * 「往里塞东西」的按钮太容易误点，且分组成员已经可以在列表里多选后加入，
+ * 这条捷径没必要。`SnapshotBar` 的同名按钮保留 —— 那是「把当前启用的补进快照」，
+ * 语义不同（快照是存档，补进去是缩小与现状的差距）。
  */
 export function CollectionBar({ name }: { name: string }) {
   const t = useT();
@@ -29,7 +34,6 @@ export function CollectionBar({ name }: { name: string }) {
   /** 应用批次互斥：与快照共用 applyBusy，跑批期间两边按钮都锁死 */
   const applying = useFontStore((s) => s.applyBusy);
   const applyCollection = useFontStore((s) => s.applyCollection);
-  const addActiveToCollection = useFontStore((s) => s.addActiveToCollection);
   const createSnapshotFromCollection = useFontStore((s) => s.createSnapshotFromCollection);
   const requestDeleteCollection = useFontStore((s) => s.requestDeleteCollection);
 
@@ -74,14 +78,6 @@ export function CollectionBar({ name }: { name: string }) {
       >
         <Layers size={13} strokeWidth={1.5} />
         {t("snap.applyMerge")}
-      </button>
-      <button
-        className="snapshot-btn"
-        data-hint="hint.collAddActive"
-        onClick={() => void addActiveToCollection(name)}
-      >
-        <Plus size={13} strokeWidth={1.5} />
-        {t("snap.addActive")}
       </button>
       <span className="snapshot-bar-spacer" />
       <button

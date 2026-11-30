@@ -19,7 +19,7 @@ and MCP when you want your tools to join in.
 <br>
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-gray?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.8.7-gray?style=flat-square)](../../releases)
+[![Version](https://img.shields.io/badge/Version-2.8.8-gray?style=flat-square)](../../releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows-gray?style=flat-square)](#-platform-notes)
 [![Languages](https://img.shields.io/badge/Languages-9-gray?style=flat-square)](#-translations)
 [![Built with Tauri](https://img.shields.io/badge/Built%20with-Tauri%20v2-gray?style=flat-square)](https://tauri.app)
@@ -45,6 +45,8 @@ and MCP when you want your tools to join in.
 ---
 
 ## 🆕 What's new
+
+**2.8.8 — Windows no longer ends up with orphaned `Font Name (2)` entries: deactivating the copy that holds the base name used to leave the numbered one with no base name forever, and from now on the registry is renumbered and compacted so every numbered entry always has its base. Settings → Library has a new **Repair duplicate font names** that first previews (read-only) which entries would be renamed or removed and why, then backs every change up to `data/registry-repair-<timestamp>.json` before touching the registry — HKCU only, no font files deleted, HKLM never touched. The collection bar lost its redundant "add the active fonts" button and no longer overflows when its buttons wrap, "Enable only these" is now "Switch to this collection", and the sidebar's collection context menu finally carries the same actions as the bar (switch / merge / new snapshot / export metadata / delete)**
 
 **2.8.7 — Applying a snapshot no longer registers a duplicate of every same-named font copy in Windows (it used to add `Font Name (2)` entries for 100+ copies); font activation through the local API / MCP now shows up immediately when you query the list; the `allow dangerous operations` switch is written to `api.json` right away instead of after a restart; the MCP server finds the app in custom install locations without any environment variable, and plugins can now be listed, installed, enabled and uninstalled over MCP (11 → 16 tools at the time of the 2.8.7 release). The MCP server script is also at **1.6.0** — a stricter uninstall gate, a `bundled` guard, a paginated `list_families`, a `license` whitelist that matches what the app actually stores (with `free` as an aggregate of `free_commercial` + `free_personal`), `install_plugin` that stops a running plugin, waits for its process to exit and retries instead of leaving a half-updated folder, and `list_curation` so an agent can finally read back ratings and favourites. It's a standalone file, so pull the new `mcp/index.mjs` to get it**
 
@@ -1062,7 +1064,7 @@ The copyright notice is kept in [LICENSE](LICENSE), as the GPL requires.
 <br>
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-gray?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.8.7-gray?style=flat-square)](../../releases)
+[![Version](https://img.shields.io/badge/Version-2.8.8-gray?style=flat-square)](../../releases)
 [![Platform](https://img.shields.io/badge/平台-Windows-gray?style=flat-square)](#-平台说明)
 [![Languages](https://img.shields.io/badge/界面语言-9种-gray?style=flat-square)](#-翻译)
 [![Built with Tauri](https://img.shields.io/badge/构建于-Tauri%20v2-gray?style=flat-square)](https://tauri.app)
@@ -1088,6 +1090,8 @@ The copyright notice is kept in [LICENSE](LICENSE), as the GPL requires.
 ---
 
 ## 🆕 最近更新
+
+**2.8.8 —— Windows 里不再留下没有基名的 `字体名 (2)` 孤儿项：以前停用持有基名的那一份，带编号的那条就永久失去基名；现在停用后会重编号压实，注册表里始终「有编号必有基名」。设置 → 字体库 新增「修复字体注册表重名」：先**预演**（只读）列出哪些项要改名 / 删除、逐条给理由，再**修复**——动手前把「原项名 → 路径 → 处置」逐条备份到 `data/registry-repair-<时间戳>.json`，只碰 HKCU 里带编号的项，不删任何字体文件、不碰 HKLM。界面侧：分组操作条去掉多余的「+ 加入当前启用的字体」、按钮换行后不再溢出压住列表，「只启用这些」改名「切换到此分组」，左侧分组右键菜单补齐与操作条同一套动作（切换 / 合并 / 新建快照 / 导出字体清单 / 删除）**
 
 **2.8.7 —— 应用快照不再把同名副本逐个注册进系统（旧版会给上百份副本各加一条「名字 (2)」）；通过本地 API / MCP 启停字体后，查询到的启用状态立刻刷新；「允许重大操作」开关切换后立刻写进 api.json，不用再重启软件；MCP 装在自定义目录也能自动找到程序、不用再设环境变量，插件可以直接用 MCP 列出 / 安装 / 启用 / 卸载（2.8.7 发布时是 11 → 16 个工具，独立脚本现在到 17 个）。MCP 脚本本身也升级到 **1.6.0**：卸载插件的确认闸门只认严格布尔、内置插件拒删、`list_families` 默认分页、`license` 取值对齐程序真实存的分类（`free` 是 `free_commercial` + `free_personal` 的聚合）、`install_plugin` 撞上正在运行的插件会先停用、等进程退出再重试（不再留下「manifest 新、二进制旧」的半更新），并且新增 `list_curation` —— Agent 终于能把「哪些字体打了星、收藏了哪些」读回来 —— 它是独立文件，想要这些改动请更新仓库里的 `mcp/index.mjs`**
 
