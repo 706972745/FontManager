@@ -10,6 +10,7 @@ import {
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { QUICKBAR_WIDTH, syncQuickbarMinSize, useFontStore } from "../state/fontStore";
+import { subscribeAsync } from "./asyncSubscription";
 import { matchesHotkey } from "./hotkey";
 import { ipc } from "./ipc";
 import {
@@ -295,9 +296,6 @@ export function useQuickbarDock(enabled: boolean): QuickbarDockState {
   useEffect(() => {
     const win = getCurrentWindow();
     let alive = true;
-    let unlisten: (() => void) | undefined;
-    let unlistenFocus: (() => void) | undefined;
-    let unlistenNear: (() => void) | undefined;
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
     let revealTimer: ReturnType<typeof setTimeout> | undefined;
     let recallTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1612,45 +1610,34 @@ export function useQuickbarDock(enabled: boolean): QuickbarDockState {
       setTimeout(() => void healGeometry(), 120);
     };
     window.addEventListener("zfm:window-drag-end", onDragEnd);
-    void win
-      .onMoved(() => {
-        clearSettle();
-        void evaluate();
-      })
-      .then((un) => {
-        if (alive) unlisten = un;
-        else un();
-      })
-      .catch(() => {
-        /* 拿不到移动事件时退化为 Alt+` 手动收起 */
-      });
-    void win
-      .onFocusChanged(onFocusChange)
-      .then((un) => {
-        if (alive) unlistenFocus = un;
-        else un();
-      })
-      .catch(() => {
+    const stopMoved = subscribeAsync(
+      () =>
+        win.onMoved(() => {
+          clearSettle();
+          void evaluate();
+        }),
+      {
+        onError: () => {
+          /* 拿不到移动事件时退化为 Alt+` 手动收起 */
+        },
+      },
+    );
+    const stopFocus = subscribeAsync(() => win.onFocusChanged(onFocusChange), {
+      onError: () => {
         /* 拿不到焦点事件就只是「点到别处不自动收起」，不影响其他行为 */
-      });
-    void listen(DOCK_NEAR_EVENT, () => onDockNear())
-      .then((un) => {
-        if (alive) unlistenNear = un;
-        else un();
-      })
-      .catch(() => {
+      },
+    });
+    const stopNear = subscribeAsync(() => listen(DOCK_NEAR_EVENT, () => onDockNear()), {
+      onError: () => {
         /* 拿不到感应事件时，鼠标直接压到窗口上仍然能展开 */
-      });
+      },
+    });
     // 系统级 Alt+`：原生侧注册的全局热键，任何软件在前台都能把这条线拉下来
-    let unlistenHotkey: (() => void) | undefined;
-    void listen(GLOBAL_HOTKEY_EVENT, () => onGlobalHotkey())
-      .then((un) => {
-        if (alive) unlistenHotkey = un;
-        else un();
-      })
-      .catch(() => {
+    const stopHotkey = subscribeAsync(() => listen(GLOBAL_HOTKEY_EVENT, () => onGlobalHotkey()), {
+      onError: () => {
         /* 监听不上就只剩界面内快捷键，不影响其他行为 */
-      });
+      },
+    });
     void evaluate();
     activeMinimize = minimizeAtTop;
     dockBusyGetter = () => animating || mutating;
@@ -1673,10 +1660,10 @@ export function useQuickbarDock(enabled: boolean): QuickbarDockState {
       document.removeEventListener("pointerdown", onEngage, true);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("zfm:window-drag-end", onDragEnd);
-      unlisten?.();
-      unlistenFocus?.();
-      unlistenNear?.();
-      unlistenHotkey?.();
+      stopMoved();
+      stopFocus();
+      stopNear();
+      stopHotkey();
       void ipc.setDockSensor(false).catch(() => {});
       if (activeRestore === restoreNow) activeRestore = null;
       if (activeExpand) activeExpand = null;

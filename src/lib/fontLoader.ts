@@ -5,6 +5,7 @@ import { createFaceLru } from "./faceRegistry";
 import { createLoaderStats } from "./loaderStats";
 import { ipc } from "./ipc";
 import type { FontFace as ZFontFace } from "./ipc";
+import { SubsetRequestTracker } from "./subsetRequestTracker";
 
 /** 加载失败时用来「找后端修一份」的定位信息 */
 type RepairHint = { id: string; path: string; index: number };
@@ -298,13 +299,30 @@ function ensurePathLoaded(
   })();
 }
 
-export function useFontCss(face: ZFontFace | null): {
-  fontFamily: string | null;
-  failed: boolean;
-} {
-  const name = face ? cssName(face) : null;
+/**
+ * 三个公开 hook 共用的「挂载期生命周期」（A5）。
+ *
+ * 这三件事原本在每个 hook 里各抄一遍，抄漏一处就是只在真机滚起来才看得见的 bug：
+ * 1. pin/unpin：挂载期间 LRU 淘汰跳过这个名字（见 `pinned` 的注释）；
+ * 2. 订阅加载完成：`startLoad` 把 cache 写成 `"loading"` 之后再挂 listener（顺序不能倒），
+ *    完成时 bump 一次触发重渲染；卸载时退订，避免卸载后 setState；
+ * 3. time-to-ink：加载完成 → 下一帧绘制，**只记第一次**（同一个字面反复进出视口时，
+ *    第二次已经不是「加载 → 上屏」而是纯切换）。
+ *
+ * time-to-ink 放这里而不是组件里：卡片、字重行、速览、详情四个地方都在用这三个 hook，
+ * 放这里自动都有样本，不用挨个组件加代码（也不会有人漏掉）。
+ *
+ * `loadDeps` 是 `startLoad` 的额外依赖（face / path 这类非原始值）：它们变化时要重跑加载，
+ * 但不参与「什么时候该重新订阅」的判断。数组长度由调用方保证固定（React 的硬要求）。
+ * 不导出 —— 对外只有三个 hook 的返回对象。
+ */
+function useFontLifecycle(
+  name: string | null,
+  state: LoadState | undefined,
+  startLoad: () => void,
+  loadDeps: readonly unknown[],
+): void {
   const [, bump] = useState(0);
-  const state = name ? cache.get(name) : undefined;
 
   // 挂载期间把它标记为「屏上在用」，LRU 淘汰会跳过（见 pinned 的注释）
   useEffect(() => {
@@ -314,28 +332,18 @@ export function useFontCss(face: ZFontFace | null): {
   }, [name]);
 
   useEffect(() => {
-    if (!face || !name) return;
-    // 依赖里带上 state：被 LRU 淘汰后 cache 里没有这个名字、state 变 undefined，
-    // effect 会重跑并重新加载。少了这一条，淘汰正在显示的字体会让它永久停在系统字体上。
-    ensureLoaded(face);
-    if (cache.get(name) === "loading") {
-      const set = listeners.get(name) ?? new Set();
-      const fn = () => bump((n) => n + 1);
-      set.add(fn);
-      listeners.set(name, set);
-      return () => {
-        set.delete(fn);
-      };
-    }
-  }, [face, name, state]);
+    startLoad();
+    // startLoad 之后 cache 才可能变成 "loading"，所以必须在它后面再查一次
+    if (!name || cache.get(name) !== "loading") return;
+    const set = listeners.get(name) ?? new Set();
+    const fn = () => bump((n) => n + 1);
+    set.add(fn);
+    listeners.set(name, set);
+    return () => {
+      set.delete(fn);
+    };
+  }, [name, state, ...loadDeps]);
 
-  /**
-   * time-to-ink：加载完成 → 下一帧绘制。
-   *
-   * 为什么放在 hook 里而不是组件里：卡片、字重行、速览、详情四个地方都在用这个 hook，
-   * 放这里四处自动都有样本，不用挨个组件加代码（也不会有人漏掉）。
-   * 只记第一次：同一字面反复进出视口时，第二次已经不是「加载 → 上屏」而是纯切换。
-   */
   useEffect(() => {
     if (!name || state !== "loaded") return;
     const at = loadedAt.get(name);
@@ -345,6 +353,26 @@ export function useFontCss(face: ZFontFace | null): {
     const id = requestAnimationFrame(() => stats.recordInk(performance.now() - at));
     return () => cancelAnimationFrame(id);
   }, [name, state]);
+}
+
+export function useFontCss(face: ZFontFace | null): {
+  fontFamily: string | null;
+  failed: boolean;
+} {
+  const name = face ? cssName(face) : null;
+  const state = name ? cache.get(name) : undefined;
+
+  // 依赖里带上 state（由 useFontLifecycle 合并进 effect deps）：被 LRU 淘汰后
+  // cache 里没有这个名字、state 变 undefined，effect 会重跑并重新加载。
+  // 少了这一条，淘汰正在显示的字体会让它永久停在系统字体上。
+  useFontLifecycle(
+    name,
+    state,
+    () => {
+      if (face) ensureLoaded(face);
+    },
+    [face],
+  );
 
   return {
     fontFamily: state === "loaded" && name ? name : null,
@@ -354,40 +382,16 @@ export function useFontCss(face: ZFontFace | null): {
 
 export function usePathFontCss(key: string | null, path: string | null): string | null {
   const name = key ? `zfm-p-${hash(key)}` : null;
-  const [, bump] = useState(0);
   const state = name ? cache.get(name) : undefined;
 
-  // 挂载期间把它标记为「屏上在用」，LRU 淘汰会跳过（见 pinned 的注释）
-  useEffect(() => {
-    if (!name) return;
-    pinFace(name);
-    return () => unpinFace(name);
-  }, [name]);
-
-  useEffect(() => {
-    if (!name || !path) return;
-    ensurePathLoaded(name, path);
-    if (cache.get(name) === "loading") {
-      const set = listeners.get(name) ?? new Set();
-      const fn = () => bump((n) => n + 1);
-      set.add(fn);
-      listeners.set(name, set);
-      return () => {
-        set.delete(fn);
-      };
-    }
-  }, [name, path, state]);
-
-  // 同 useFontCss：time-to-ink 只记第一次，样本按字面名去重
-  useEffect(() => {
-    if (!name || state !== "loaded") return;
-    const at = loadedAt.get(name);
-    if (at === undefined) return;
-    loadedAt.delete(name);
-    if (typeof requestAnimationFrame !== "function") return;
-    const id = requestAnimationFrame(() => stats.recordInk(performance.now() - at));
-    return () => cancelAnimationFrame(id);
-  }, [name, state]);
+  useFontLifecycle(
+    name,
+    state,
+    () => {
+      if (name && path) ensurePathLoaded(name, path);
+    },
+    [path],
+  );
 
   return name && path && state === "loaded" ? name : null;
 }
@@ -484,18 +488,17 @@ const subsetUnavailable = new Set<string>();
 const subsetCapable = new Set<string>();
 /** variant → 产物。`bytes` 是**产物**大小，LRU 记账按它算，不按 `face.fileSize`。 */
 const subsetArtifacts = new Map<string, { path: string; bytes: number }>();
-/** 同一 variant 的并发请求只发一次（一屏十几张卡可能同族同字符集） */
-const subsetInflight = new Map<string, Promise<boolean>>();
 const MAX_SUBSET_MEMO = 3000;
 
 /**
- * A9 命中率：真正用上子集产物的次数 / 回退完整字体的次数。
+ * 同一 variant 的在途合并 + A9 命中率统计（A5，实现在 lib/subsetRequestTracker.ts）。
  *
- * 以前只有「能生成多少份产物」这种静态计数，回答不了「到底多少张卡片受益」。
- * 这两个数进 DiagHud，任何子集优化（A3 kern / A6 TTC）做完都靠它证明有没有效果。
+ * 以前是一张在途 Map + 两个裸计数：去重由 `ensureListSubsetInner` 自己查/删，
+ * 计数却包在调用点上 —— `useListFontCss` 两个 effect 同时请求同一 variant 时，
+ * 命中/回退会被重复累加，命中率被并发放大。抽出去之后
+ * 「一个 variant 只发一次、只有 owner 在结束时记一次」有单测兜底。
  */
-let subsetHits = 0;
-let subsetMisses = 0;
+const subsetTracker = new SubsetRequestTracker();
 
 function listVariant(face: ZFontFace, chars: string): string {
   return `${face.id}#${chars}`;
@@ -519,53 +522,55 @@ function memoBounded<T>(map: Map<string, T>, key: string, value: T): void {
  * —— 交接文档 §12.3 坑①：不改计量的话「160MB 预算能装百倍字面」的整个推理都不成立，
  * 账面上会以为一次子集吃掉 30MB，预算一满就触发淘汰风暴。
  *
+ * 并发去重与命中/回退计数都交给 `subsetTracker`：同一个 variant 在途时后来者拿到
+ * 同一个 Promise，只有真正发起请求的那个（owner）在结束时记一次。
+ *
  * 失败一律返回 false 让调用方回退完整链路：宁可慢，也绝不能缺字。
  */
 async function ensureListSubset(face: ZFontFace, chars: string, name: string): Promise<boolean> {
-  const ok = await ensureListSubsetInner(face, chars, name);
-  if (ok) subsetHits++;
-  else subsetMisses++;
-  return ok;
+  const variant = listVariant(face, chars);
+  return subsetTracker.run(variant, () => ensureListSubsetInner(face, chars, name, variant));
 }
 
-async function ensureListSubsetInner(face: ZFontFace, chars: string, name: string): Promise<boolean> {
+/**
+ * 真正的请求体：不查在途表、也不负责删除 —— 在途生命周期完全由 tracker 管。
+ * 「后端说不适合子集」「异常回退」这些 false 分支同样由 tracker 计成 misses，
+ * 计数口径与成功路径一致。
+ */
+async function ensureListSubsetInner(
+  face: ZFontFace,
+  chars: string,
+  name: string,
+  variant: string,
+): Promise<boolean> {
   if (subsetUnavailable.has(face.id)) return false;
-  const variant = listVariant(face, chars);
   const known = subsetArtifacts.get(variant);
   if (known) {
     const ok = await ensurePathLoaded(name, known.path, undefined, known.bytes);
     if (ok) subsetCapable.add(face.id);
     return ok;
   }
-  const running = subsetInflight.get(variant);
-  if (running) return running;
 
-  const task = (async () => {
-    try {
-      const got = await ipc.listPreviewFont(face.path, face.faceIndex ?? 0, chars);
-      if (!got) {
-        subsetUnavailable.add(face.id);
-        if (subsetUnavailable.size > MAX_SUBSET_MEMO) {
-          const first = subsetUnavailable.values().next();
-          if (!first.done) subsetUnavailable.delete(first.value);
-        }
-        return false;
+  try {
+    const got = await ipc.listPreviewFont(face.path, face.faceIndex ?? 0, chars);
+    if (!got) {
+      subsetUnavailable.add(face.id);
+      if (subsetUnavailable.size > MAX_SUBSET_MEMO) {
+        const first = subsetUnavailable.values().next();
+        if (!first.done) subsetUnavailable.delete(first.value);
       }
-      memoBounded(subsetArtifacts, variant, got);
-      // 子集产物**不带 repair**：它本身就是我们重建出来的，坏不到哪去；
-      // 真加载失败就回退完整字体（那条链路有 repair 兜底）
-      const ok = await ensurePathLoaded(name, got.path, undefined, got.bytes);
-      if (ok) subsetCapable.add(face.id);
-      return ok;
-    } catch {
-      // 命令不存在 / 后端忙：静默回退。不写 unavailable，下次还能再试
       return false;
-    } finally {
-      subsetInflight.delete(variant);
     }
-  })();
-  subsetInflight.set(variant, task);
-  return task;
+    memoBounded(subsetArtifacts, variant, got);
+    // 子集产物**不带 repair**：它本身就是我们重建出来的，坏不到哪去；
+    // 真加载失败就回退完整字体（那条链路有 repair 兜底）
+    const ok = await ensurePathLoaded(name, got.path, undefined, got.bytes);
+    if (ok) subsetCapable.add(face.id);
+    return ok;
+  } catch {
+    // 命令不存在 / 后端忙：静默回退。不写 unavailable，下次还能再试
+    return false;
+  }
 }
 
 /**
@@ -588,87 +593,63 @@ export function useListFontCss(
   const variant = face && chars && enabled ? listVariant(face, chars) : null;
   const listName = variant ? listCssName(variant) : null;
   const fullName = face ? cssName(face) : null;
-  const [, bump] = useState(0);
-  /** 子集已经 load 完 → 切通道。没就绪时用完整字体顶着，绝不出现空白。 */
+  /** 子集已经 load 完 → 切通道；没就绪时按下面的兜底链路走，绝不出现空白。 */
   const [listReady, setListReady] = useState(false);
 
+  /**
+   * 子集请求 + 完整字体兜底，**合并成一个 effect**（A5）。
+   *
+   * 原来两个 effect 都会调一次子集请求，「同一次挂载只发一次」完全依赖内部在途去重；
+   * 现在这里只发一次，tracker 只负责跨挂载/跨组件的在途合并与 owner 计数。
+   *
+   * 兜底语义不变（E1 收窄后的口径）：
+   * ① `chars` 为 null / 通道关闭 → 直接完整链路；
+   * ② 子集失败（后端说不适合 / 产物加载不了）→ 完整链路（含 repair）；
+   * ③ 挂载时已确认能子集（`subsetCapable`）→ 失败也不拉完整字体（旧跳过语义）。
+   *
+   * 为什么不「子集没就绪就先拉完整字体顶着」：冷启动首屏 60~80 个面同时发起
+   * **完整字体**解码（B1 实测 p95 489 ms 的主力），而子集产物只有几十 KB、大多数
+   * 几毫秒就到 —— 完整字体那份解码是纯浪费（加载完就被 LRU 挤走）。
+   * 等待期间预览格显示占位文字（FamilyCard），不靠完整字体「顶着」。
+   */
   useEffect(() => {
-    if (!face || !listName || !chars) {
+    if (!face || !fullName) {
       setListReady(false);
       return;
     }
+    if (!listName || !chars) {
+      // 子集链路天然不适用（自定义示例文字 / 通道关闭）→ 立即完整链路
+      setListReady(false);
+      ensureLoaded(face);
+      return;
+    }
+    // 旧语义：挂载时已知这份字体能子集，就不为它再拉完整字体
+    const skipFallback = subsetCapable.has(face.id);
     let alive = true;
     void ensureListSubset(face, chars, listName).then((ok) => {
-      if (alive) setListReady(ok);
+      if (!alive) return;
+      setListReady(ok);
+      if (!ok && !skipFallback) ensureLoaded(face);
     });
     return () => {
       alive = false;
     };
-  }, [face, listName, chars]);
-
-  /**
-   * 完整链路的兜底加载（E1 收窄）：只在「确定不走子集」时才拉完整字体 ——
-   * ① `chars` 为 null（用户自定义示例文字，子集链路天然不适用）→ 立即加载；
-   * ② 子集第一轮结果出来且**失败**（后端说不适合 / 产物加载不了）→ 才兜底。
-   *
-   * 老实现是「子集还没就绪就先拉完整字体顶着」：冷启动首屏 60~80 个面同时发起
-   * **完整字体**解码（B1 实测 p95 489 ms 的主力），而子集产物只有几十 KB、大多数
-   * 几毫秒就到 —— 完整字体那份解码是纯浪费（加载完就被 LRU 挤走）。
-   * 等待期间预览格显示占位文字（FamilyCard），不再靠完整字体「顶着」。
-   * `ensureListSubset` 内部有 inflight 去重，这里再来一次只是挂上同一个 promise。
-   */
-  useEffect(() => {
-    if (!face || !fullName) return;
-    if (listReady) return;
-    if (subsetCapable.has(face.id)) return;
-    if (listName && chars) {
-      let alive = true;
-      void ensureListSubset(face, chars, listName).then((ok) => {
-        if (alive && !ok) ensureLoaded(face);
-      });
-      return () => {
-        alive = false;
-      };
-    }
-    ensureLoaded(face);
-  }, [face, fullName, listName, chars, listReady]);
+  }, [face, fullName, listName, chars]);
 
   // 子集被 LRU 淘汰后要能立刻退回完整字体，而不是闪一下空白
   const listLoaded = !!(listReady && listName && cache.get(listName) === "loaded");
   const name = listLoaded ? listName : fullName;
   const state = name ? cache.get(name) : undefined;
 
-  useEffect(() => {
-    if (!name) return;
-    pinFace(name);
-    return () => unpinFace(name);
-  }, [name]);
-
-  useEffect(() => {
-    if (!name || !face) return;
-    // listName 的加载由 ensureListSubset 发起；这里只管完整链路（含淘汰后重载）
-    if (name === fullName) ensureLoaded(face);
-    if (cache.get(name) === "loading") {
-      const set = listeners.get(name) ?? new Set();
-      const fn = () => bump((n) => n + 1);
-      set.add(fn);
-      listeners.set(name, set);
-      return () => {
-        set.delete(fn);
-      };
-    }
-  }, [name, fullName, face, state]);
-
-  // time-to-ink：与 useFontCss 同口径，只记第一次
-  useEffect(() => {
-    if (!name || state !== "loaded") return;
-    const at = loadedAt.get(name);
-    if (at === undefined) return;
-    loadedAt.delete(name);
-    if (typeof requestAnimationFrame !== "function") return;
-    const id = requestAnimationFrame(() => stats.recordInk(performance.now() - at));
-    return () => cancelAnimationFrame(id);
-  }, [name, state]);
+  // listName 的加载由上面的子集 effect 发起；这里只管完整链路（含淘汰后重载）
+  useFontLifecycle(
+    name,
+    state,
+    () => {
+      if (name && face && name === fullName) ensureLoaded(face);
+    },
+    [face, fullName],
+  );
 
   return {
     fontFamily: state === "loaded" && name ? name : null,
@@ -695,6 +676,7 @@ export function pathBasename(path: string): string {
 export function faceStats() {
   const s = stats.snapshot();
   const p = stats.prefetchCounters();
+  const subset = subsetTracker.snapshot();
   return {
     resident: loadedFaces.size,
     bytes: loadedFaces.bytes,
@@ -729,10 +711,10 @@ export function faceStats() {
     subsetCapable: subsetCapable.size,
     subsetUnavailable: subsetUnavailable.size,
     subsetArtifacts: subsetArtifacts.size,
-    /** A9：真正用上子集 / 回退完整字体的次数与命中率 */
-    subsetHits,
-    subsetMisses,
-    subsetHitRate: subsetHits + subsetMisses > 0 ? subsetHits / (subsetHits + subsetMisses) : 0,
+    /** A9：真正用上子集 / 回退完整字体的次数与命中率（owner 维度，同 variant 只记一次） */
+    subsetHits: subset.hits,
+    subsetMisses: subset.misses,
+    subsetHitRate: subset.hitRate,
   };
 }
 

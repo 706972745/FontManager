@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyLicense, copyrightExpired, effectiveCopyrightClass } from "../src/lib/license.ts";
+import {
+  classifyLicense,
+  copyrightBadgeModel,
+  copyrightExpired,
+  effectiveCopyrightClass,
+} from "../src/lib/license.ts";
+import type { CopyrightClass } from "../src/lib/license.ts";
+import type { TKey } from "../src/lib/i18n.ts";
+import type { FontFace } from "../src/lib/ipc.ts";
 
 test("classifyLicense recognizes open, restrictive and unknown licenses", () => {
   assert.equal(classifyLicense("Licensed under the SIL Open Font License 1.1"), "open");
@@ -139,4 +147,47 @@ test("「企业授权」系是收费关键词（2026-10-30 口径）", () => {
   }
   // 明确写了免费商用的，不被「企业授权」字样拖累
   assert.equal(classifyLicense("本字体免费商用，企业授权请咨询"), "open");
+});
+
+// A3 版权徽标展示模型：翻译桩让断言直接看出「哪个键 / 带什么变量」。
+const tr = (key: TKey, vars?: Record<string, string | number>) =>
+  vars ? `${key}(${Object.values(vars).join("|")})` : `<${key}>`;
+const face = (extra: Partial<FontFace> = {}) =>
+  ({ style: "Regular", license: null, copyrightClass: null, ...extra }) as unknown as FontFace;
+
+type BadgeCase = {
+  name: string;
+  face?: Partial<FontFace>;
+  override?: string;
+  expiry?: string;
+  cls: CopyrightClass;
+  expired?: boolean;
+  text: string;
+  title?: string;
+};
+
+test("copyrightBadgeModel: 自动分类 / 手动覆盖 / 限时 / 过期", () => {
+  const cases: BadgeCase[] = [
+    // 自动判定：title 退回详情面板那句，只显示「未知」不空着
+    { name: "自动 OFL → 商用免费", face: { license: "SIL Open Font License 1.1" }, cls: "free_commercial", text: "<copyright.free_commercial>" },
+    { name: "自动目录分类 paid → 收费", face: { copyrightClass: "paid" }, cls: "paid", text: "<copyright.paid>" },
+    { name: "自动无证据 → 未知", cls: "unknown", text: "<copyright.unknown>" },
+    // 手动 paid：即使有到期日也不算过期、不附日期，text/title 都是 paidBadge
+    { name: "手动 paid 带日期", face: { license: "SIL Open Font License 1.1" }, override: "paid", expiry: "2000-01-01", cls: "paid", text: "<copyright.paidBadge>", title: "<copyright.paidBadge>" },
+    // 手动 timelimited：text/title 都是「已购买（日期）」，无日期退回 purchasedBadge
+    { name: "手动 timelimited 有日期", override: "timelimited", expiry: "9999-12-31", cls: "timelimited", text: "copyright.purchasedWithDate(9999-12-31)", title: "copyright.purchasedWithDate(9999-12-31)" },
+    { name: "手动 timelimited 无日期", override: "timelimited", cls: "timelimited", text: "<copyright.purchasedBadge>", title: "<copyright.purchasedBadge>" },
+    // 自动 timelimited：限时 ≠ 已购买，text 仍是 timelimited，title 只带日期；过期时 title 先说过期
+    { name: "自动 timelimited 有日期", face: { copyrightClass: "timelimited" }, expiry: "9999-12-31", cls: "timelimited", text: "<copyright.timelimited>", title: "<copyright.expiryDate>: 9999-12-31" },
+    { name: "自动 timelimited 已过期", face: { copyrightClass: "timelimited" }, expiry: "2000-01-01", cls: "timelimited", expired: true, text: "<copyright.timelimited>", title: "<copyright.expiryDate>: 2000-01-01 — <copyright.expired>" },
+    // 日期只属于限时：自动非限时即使填了到期日也不进 title
+    { name: "自动非限时带日期", face: { license: "SIL Open Font License 1.1" }, expiry: "2000-01-01", cls: "free_commercial", text: "<copyright.free_commercial>" },
+  ];
+  for (const c of cases) {
+    assert.deepEqual(
+      copyrightBadgeModel([face(c.face)], c.override ?? null, c.expiry ?? null, tr),
+      { cls: c.cls, expired: c.expired ?? false, text: c.text, title: c.title ?? "<detail.copyright>" },
+      c.name,
+    );
+  }
 });

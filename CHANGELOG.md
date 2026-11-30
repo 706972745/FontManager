@@ -4,6 +4,31 @@ All notable changes to FontManager are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.8.9] — 2026-11-30
+
+### 修复
+
+- **速览界面收起字重时下一行会跳一下**：展开区的 `height: 0 ↔ auto` 动画和
+  `margin-top / border-top / padding-top` 原来写在同一个节点上；收起结尾卸载时约 14px
+  残余间距瞬间消失，下一行随之跳动。现在外层只负责裁剪与高度动画，间距移入内层 wrapper，
+  速览与完整界面共用同一实现；真机高帧轨迹末段为 3/1/1px 收敛，无尾帧突跳。
+- **速览状态列重叠**：有星标和评分角标时，`› 2/20` 不再压到星标；末列从 28px 加宽到
+  48px，并对齐到同一条右边界。
+- **速览与完整界面的字重展开动画不一致**：两处改用同一个 `FaceListExpansion`，字重行
+  同样传 `animate + index`，展开/收起节奏一致。
+- **分组固定 chip 使用蓝色**：改为与无颜色标签一致的中性灰，不再表现为强调链接。
+
+### 优化
+
+- **字体加载生命周期与子集统计**：同 variant 的并发子集请求共享同一个 Promise，
+  只有请求所有者计入 hit/miss；`useFontCss` / `usePathFontCss` / `useListFontCss`
+  的 pin、加载监听、time-to-ink 清理收口，`useListFontCss` 不再由两个 effect 重复发起子集请求。
+- **本地字体列表 API 真正只复制当前页**：`/api/v1/fonts` 一次遍历完成搜索、family/license
+  过滤、过滤后 total 统计和当前页复制，不再先克隆全部命中项。单机 `limit=100` 采样
+  p50 20.985→5.497 ms、p95 42.001→27.803 ms；JSON/权限/分页语义不变。
+- **内部异步订阅**：新增 `subscribeAsync`，处理晚到 unlisten、重复卸载、注册失败与
+  注销抛错；首批迁移设置页与速览的非启动链事件注册。
+
 ## [2.8.8] — 2026-11-30
 
 ### 修复

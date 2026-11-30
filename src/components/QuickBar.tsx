@@ -24,19 +24,20 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { openContextMenu } from "../design/primitives/ContextMenu";
 import { useMarquee } from "../design/primitives/useMarquee";
-import { easeTop, spring, springSnappy, springSoft, staggerDelay } from "../design/springs";
+import { easeTop, spring, springSnappy, staggerDelay } from "../design/springs";
 import { MemberChip } from "./MemberChip";
+import { FaceListExpansion } from "./FaceListExpansion";
 import { useListFontCss } from "../lib/fontLoader";
 import { listChars } from "../lib/listChars";
 import { hasScriptNote, useScriptStatus } from "../lib/scriptCoverage";
 import { styleScope } from "../lib/styleScope";
 import { ScriptChip } from "./ScriptChip";
 import { FaceLine, faceLineFontSize } from "./FaceLine";
-import { useT, type TKey } from "../lib/i18n";
+import { useT } from "../lib/i18n";
 import { dockKeysFor, splitDockHint } from "../lib/dockHint";
 import { useDisplayName } from "../lib/displayName";
-import { copyrightExpired } from "../lib/license";
-import { familyCopyrightClass, normalizeCopyright } from "../lib/license";
+import { copyrightBadgeModel } from "../lib/license";
+import { useCopyFeedback } from "../lib/useCopyFeedback";
 import { isEnabledNow } from "../lib/familyState";
 import { familyMatches, searchTokens } from "../lib/familySearch";
 import { useFamilyMembership } from "../lib/membership";
@@ -113,6 +114,7 @@ function QuickFaceRow({
   family,
   face,
   probeText,
+  index,
   onHover,
   onApply,
 }: {
@@ -120,17 +122,22 @@ function QuickFaceRow({
   face: FontFace;
   /** 用户输入的示例文字（空串 = 不标注） */
   probeText: string;
+  /** 入场动画的错峰序号（与完整界面 FacePreview 同一份参数） */
+  index: number;
   onHover: (faceId: string | null) => void;
   /** 双击这一行套用这个字重（1.9.13：只有速览界面传，见 FaceLine 的同名 prop） */
   onApply?: (faceId: string) => void;
 }) {
-  // 和完整界面展开后的字重行是同一个组件（0.9.3-5 起两处完全一致）
+  // 和完整界面展开后的字重行是同一个组件（0.9.3-5 起两处完全一致）。
+  // 入场参数也必须同源：`animate` + `index` 与 FamilyCard 的 FacePreview 完全一致。
   return (
     <FaceLine
       family={family}
       face={face}
       probeText={probeText}
       onHover={onHover}
+      animate
+      index={index}
       onApply={onApply}
     />
   );
@@ -201,29 +208,13 @@ const QuickItem = memo(function QuickItem({
   const scriptStatus = useScriptStatus(lead, probeText);
 
   // 权重：手动设置 > 字体自带版权信息 > 文件夹备注 / 版权信息文件判定的版权
-  // 与筛选同一口径（`familyCopyrightClass`），否则「勾了商用免费却筛出标着未知的卡」
-  const licCls = familyCopyrightClass(family.faces, copyrightOverride);
-  const licExpired = licCls === "timelimited" && copyrightExpired(copyrightExpiry);
-  // 徽标带日期 + 手动覆盖优先（用户 2026-11-13），与 FamilyCard / SpecimenView 同口径
-  const manualCls = normalizeCopyright(copyrightOverride ?? null);
-  const purchasedText = copyrightExpiry
-    ? t("copyright.purchasedWithDate", { date: copyrightExpiry })
-    : t("copyright.purchasedBadge");
-  const licText =
-    manualCls === "paid"
-      ? t("copyright.paidBadge")
-      : manualCls === "timelimited"
-        ? purchasedText
-        : t(`copyright.${licCls}` as TKey);
-  const licTitle = licExpired
-    ? `${t("copyright.expiryDate")}: ${copyrightExpiry} — ${t("copyright.expired")}`
-    : manualCls === "paid"
-      ? t("copyright.paidBadge")
-      : manualCls === "timelimited"
-        ? purchasedText
-        : licCls === "timelimited" && copyrightExpiry
-          ? `${t("copyright.expiryDate")}: ${copyrightExpiry}`
-          : t("detail.copyright");
+  // 与筛选同一口径（`familyCopyrightClass`），否则「勾了商用免费却筛出标着未知的卡」。
+  // 徽标文案 / 过期判定 / 悬停提示都收在 `copyrightBadgeModel`（卡片 / 速览 / 样张同源）。
+  const {
+    expired: licExpired,
+    text: licText,
+    title: licTitle,
+  } = copyrightBadgeModel(family.faces, copyrightOverride, copyrightExpiry, t);
   // 版权原文：优先字形版权声明，退回到许可文本（与详情面板「版权信息」一致）
   const copyright = family.copyright || family.license || lead.copyright || lead.license || "";
   const hasChips =
@@ -243,14 +234,10 @@ const QuickItem = memo(function QuickItem({
   /** 展开这一族的字重列表（默认只显示字族，和完整界面一个思路） */
   const [expanded, setExpanded] = useState(false);
   /** 点名字复制后就地给一个「已复制」，1.5s 消退（设计 R2 状态 4） */
-  const [copied, setCopied] = useState(false);
-  const copiedTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
+  const { copied, markCopied } = useCopyFeedback();
   const copyName = () => {
     copyText(family.name, t("copy.familyName"));
-    setCopied(true);
-    window.clearTimeout(copiedTimer.current);
-    copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
+    markCopied();
   };
   // 展开字重后里面还有按钮，<button> 不能嵌套 <button>，所以根节点用 div + role
   const Item = animated ? motion.div : "div";
@@ -413,39 +400,36 @@ const QuickItem = memo(function QuickItem({
         </button>
       )}
 
-      {/* 展开字重：与完整界面卡片同一套动作（AnimatePresence + height 0↔auto +
-          opacity，springSoft；减少动效下直接给终态）。以前这里是挂载/卸载硬跳，
-          同一个操作在完整界面有 0.3s 展开、在速览里却是「啪」地出现（审计 P0-1）。
+      {/* 展开字重：与完整界面卡片走同一个组件 `FaceListExpansion`（参数来自
+          `lib/faceListExpansion`，不再各写一份）。纵向间距在 `.qb-faces-inner` 上，
+          `.qb-faces` 只做裁剪 —— 两者合在一起时高度收到 0 仍有 padding+border 残余占位，
+          卸载那一帧才消失，下一行会跳（2026-11-30 LB-08）。
           注意 `.qb-faces` 必须 overflow:hidden，否则 height 动画期间字重行会溢出行外；
           `.qb-list` 另加了 overflow-anchor:none —— 这一行是虚拟列表实测行高，
           高度动画每帧都会改 row 尺寸，不做锚定才不会把滚动位置拽走。 */}
-      <AnimatePresence initial={false}>
-        {expanded && visibleFaces.length > 0 && (
-          <motion.div
-            className="qb-faces"
-            /* 字重名的大小跟着上面的示例字号走（速览面板只有卡片一半宽，取 1/8） */
-            style={{ "--face-line-size": faceLineFontSize(size, 8) } as CSSProperties}
-            onClick={(e) => e.stopPropagation()}
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0, transition: { ...springSnappy } }}
-            transition={noMotion ? { duration: 0 } : springSoft}
-          >
-            {visibleFaces.map((face) => (
-              <QuickFaceRow
-                key={face.id}
-                family={family}
-                face={face}
-                probeText={probeText}
-                onHover={setHoverFaceId}
-                /* 速览展开的字重行同样支持双击套用（1.9.13）——
-                   与整行双击同一条链路，只是把字重换成这一行的 */
-                onApply={(id) => applyToActiveApp(family.name, id)}
-              />
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <FaceListExpansion
+        open={expanded && visibleFaces.length > 0}
+        className="qb-faces"
+        innerClassName="qb-faces-inner"
+        noMotion={noMotion}
+        /* 字重名的大小跟着上面的示例字号走（速览面板只有卡片一半宽，取 1/8） */
+        style={{ "--face-line-size": faceLineFontSize(size, 8) } as CSSProperties}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {visibleFaces.map((face, i) => (
+          <QuickFaceRow
+            key={face.id}
+            family={family}
+            face={face}
+            probeText={probeText}
+            index={i}
+            onHover={setHoverFaceId}
+            /* 速览展开的字重行同样支持双击套用（1.9.13）——
+               与整行双击同一条链路，只是把字重换成这一行的 */
+            onApply={(id) => applyToActiveApp(family.name, id)}
+          />
+        ))}
+      </FaceListExpansion>
     </Item>
   );
 });
@@ -625,21 +609,21 @@ export function QuickBar() {
 
   // 已启用的字族总数：顶栏「已启用 N」永远报这个数，筛选/搜索只影响下面的列表，
   // 否则勾一个筛选条件就会显示「已启用 0」，看起来像字体全被停用了。
-  const enabledCount = useMemo(
-    () =>
-      [...familiesFor(fonts, tags).values()].filter((f) =>
-        isEnabledNow(f, sessionActivated),
-      ).length,
-    [fonts, tags, sessionActivated],
-  );
-
-  const families = useMemo(() => {
+  //
+  // 一次 `useMemo` 里把「全集 → 启用集」摊开：以前 enabledCount 和下面的列表各展开
+  // 一遍同一个基础集合、各判一遍 isEnabledNow，同一次渲染白跑两趟。
+  // 现在两个派生点共用同一份 `enabledFamilies`，计数也直接取它的长度。
+  const { enabledFamilies, enabledCount } = useMemo(() => {
     // 判定与 SearchSuggest 的 onlyActive 共用一个口径（lib/familyState.ts::isEnabledNow），
     // 否则「建议里搜得到、列表里没有」的老问题会在两处各写一遍后再次分叉。
     const enabled = [...familiesFor(fonts, tags).values()].filter((f) =>
       isEnabledNow(f, sessionActivated),
     );
-    const filtered = applyFamilyFilters(enabled, {
+    return { enabledFamilies: enabled, enabledCount: enabled.length };
+  }, [fonts, tags, sessionActivated]);
+
+  const families = useMemo(() => {
+    const filtered = applyFamilyFilters(enabledFamilies, {
       scriptFilter,
       formatFilter,
       featureFilter,
@@ -701,7 +685,7 @@ export function QuickBar() {
     // 速览与完整界面解耦，`activatedAt` 由 `markActivated()` 在用户主动启用时写入。
     return sortFamilies(hit, "activated", activatedAt);
   }, [
-    fonts, tags, sessionActivated, notes, query,
+    enabledFamilies, notes, query,
     scriptFilter, formatFilter, featureFilter, sourceFilter,
     charFilter, charMatches, variableOnly, toggleableOnly, licenseFilter, copyrightStatus,
     ratings, ratingFilter, activatedAt,

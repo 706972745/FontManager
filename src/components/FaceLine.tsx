@@ -1,14 +1,8 @@
 import { Eye, EyeOff } from "lucide-react";
 import { motion } from "motion/react";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-} from "react";
+import { useCallback, useMemo, type MouseEvent as ReactMouseEvent } from "react";
 import { useT } from "../lib/i18n";
+import { useCopyFeedback } from "../lib/useCopyFeedback";
 import { buildFaceMenu, canToggleFace, copyText } from "../lib/menus";
 import { faceFullName, faceStyleLabel } from "../lib/faceName";
 import { openContextMenu, openContextMenuAt } from "../design/primitives/ContextMenu";
@@ -51,8 +45,7 @@ export function faceLineFontSize(previewSize: number, divisor: 4 | 8): string {
   return `${Math.max(11, Math.round(previewSize / divisor))}px`;
 }
 
-/** 「已复制」亮多久（毫秒）。与样张视图 / 速览那句 `copyName` 同一个时长，三处观感一致 */
-const COPIED_MS = 1500;
+/** 「已复制」亮多久由共享 hook 统一（`lib/useCopyFeedback.ts`，1500ms），三处观感一致 */
 
 /**
  * 一个字重行：字重名 + 缺字提示 + 操作按钮。
@@ -113,15 +106,11 @@ export function FaceLine({
    * 出现 / 消失时不会把右边的缺字提示、归属胶囊、眼睛按钮推来推去；连点同一行靠
    * 重置计时器解决，而不是叠加一堆定时器。
    */
-  const [copied, setCopied] = useState(false);
-  const copiedTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
+  const { copied, markCopied } = useCopyFeedback();
   const copyFaceName = useCallback(() => {
     copyText(faceFullName(family.name, face), t("copy.faceName"));
-    setCopied(true);
-    window.clearTimeout(copiedTimer.current);
-    copiedTimer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
-  }, [family.name, face, t]);
+    markCopied();
+  }, [family.name, face, t, markCopied]);
 
   /**
    * 整条字重行都可点（用户 2026-11-12：「点击一整条任何一个地方都可以复制，
