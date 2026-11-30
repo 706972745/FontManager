@@ -22,9 +22,13 @@ import {
   buildCandidates,
   checkPluginDir,
   collectFamilies,
+  extractPluginDir,
   filterFamilies,
+  findPluginInList,
   humanizeServerError,
+  isFileLockError,
   isPidAlive,
+  licenseClasses,
   parseInstallLocations,
   parseLicense,
   parseLimit,
@@ -88,6 +92,41 @@ const json = (v: unknown, status = 200) => ({
   body: JSON.stringify(v),
 });
 
+/**
+ * 按 URL 路由的假 fetch。
+ *
+ * 为什么还要第二个桩：`stubFetch` 是**按调用顺序**发响应的，而 1.5.0 起
+ * `fonts_by_license` 一次调用里会先扫分类、再打 5 个 `limit=1` 的轻量请求，
+ * `install_plugin` 的自动修复更是 5~7 个请求混着 GET/POST —— 顺序桩一改实现就全错位，
+ * 断言会变成「在测桩」而不是「在测实现」。所以这里按 url 决定回什么。
+ */
+function stubFetchByUrl(
+  route: (url: string, call: Call) => { status?: number; body: string }
+) {
+  const calls: Call[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const c: Call = {
+      url,
+      method: init?.method ?? "GET",
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    };
+    calls.push(c);
+    const r = route(url, c);
+    return new Response(r.body, {
+      status: r.status ?? 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+  return {
+    calls,
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
+}
+
 // ───────────────────────────── 单元：校验函数 ─────────────────────────────
 
 test("parseStars 只收整数 0~5：6 / -1 / 缺省 / 非数字一律拒绝", () => {
@@ -117,13 +156,38 @@ test("parseOffset 默认 0，负数拒绝", () => {
   assert.throws(() => parseOffset("x"), /整数/);
 });
 
-test("parseLicense 只认四个分类：非法值不再静默返回空集合", () => {
-  for (const v of ["free", "paid", "timelimited", "unknown", "PAID"]) {
-    assert.equal(parseLicense(v), v.toLowerCase());
+test("parseLicense 1.5.0：认服务端四类真值 + free 聚合别名，timelimited 明确拒绝（不再静默回空）", () => {
+  // 服务端 copyrightClass 的真值（大小写无关）
+  for (const v of ["free_commercial", "free_personal", "paid", "unknown", "FREE_COMMERCIAL", " paid "]) {
+    assert.equal(parseLicense(v), v.trim().toLowerCase());
   }
-  for (const bad of ["abc", "", undefined, null, "expired"]) {
-    assert.throws(() => parseLicense(bad), /license/, String(bad));
+  // free 保留为聚合别名：老的 list_fonts{license:"free"} 不能突然报错
+  assert.equal(parseLicense("free"), "free");
+  assert.equal(parseLicense(" Free "), "free");
+  assert.deepEqual(licenseClasses("free"), ["free_commercial", "free_personal"]);
+  assert.deepEqual(licenseClasses("paid"), ["paid"], "真值不展开");
+  // timelimited 是服务端根本不存在的分类（1.4.0 白名单里的幽灵）—— 必须明说并指路
+  assert.throws(
+    () => parseLicense("timelimited"),
+    (e: Error) => {
+      assert.match(e.message, /服务端没有这个分类/);
+      assert.match(e.message, /license:"free"/, "要指路到聚合别名");
+      return true;
+    }
+  );
+  for (const bad of ["xyz", "expired", "", undefined, null]) {
+    assert.throws(() => parseLicense(bad as string), /license/, String(bad));
   }
+  // schema 的枚举值也要跟着服务端真值走：否则 Agent 从 schema 里学到的还是旧分类
+  const lf = TOOLS.find((t) => t.name === "list_fonts");
+  assert.ok(lf);
+  assert.deepEqual(lf.inputSchema.properties.license.enum, [
+    "free",
+    "free_commercial",
+    "free_personal",
+    "paid",
+    "unknown",
+  ]);
 });
 
 test("parseStringArray 要求非空数组 + 非空字符串，并去重保序", () => {
@@ -234,10 +298,14 @@ test("fonts_by_license: 大分类自动翻页拉全量，不再被 2000 截断",
   // total=2500：第一页 2000 面（1000 个族），第二页 500 面（其中 100 个与第一页重名）
   const page1 = Array.from({ length: 2000 }, (_, i) => ({ family: `F${i % 1000}` }));
   const page2 = Array.from({ length: 500 }, (_, i) => ({ family: `F${i % 500}` }));
-  const s = stubFetch([
-    () => json({ total: 2500, faces: page1 }),
-    () => json({ total: 2500, faces: page2 }),
-  ]);
+  // 1.5.0 起同一次调用里还有 5 个 limit=1 的 coverage 请求，顺序桩会错位 → 按 url 路由
+  const s = stubFetchByUrl((url) => {
+    const u = new URL(url);
+    const limit = Number(u.searchParams.get("limit"));
+    const offset = Number(u.searchParams.get("offset") ?? "0");
+    if (limit === 1) return json({ total: 2500, faces: [] });
+    return json({ total: 2500, faces: offset === 0 ? page1 : page2 });
+  });
   try {
     const out = await runTool("fonts_by_license", { license: "unknown" });
     assert.equal(out.truncated, false);
@@ -246,7 +314,9 @@ test("fonts_by_license: 大分类自动翻页拉全量，不再被 2000 截断",
     assert.equal(out.scannedFaces, 2500);
     assert.equal(out.totalFamilies, 1000, "两页的字族要合并去重");
     assert.deepEqual(out.families.slice(0, 2), ["F0", "F1"]);
-    assert.ok(s.calls[1].url.includes("offset=2000"));
+    const scanned = s.calls.filter((c) => c.url.includes("limit=2000"));
+    assert.equal(scanned.length, 2);
+    assert.ok(scanned[1].url.includes("offset=2000"));
   } finally {
     s.restore();
   }
@@ -1009,4 +1079,579 @@ test("N3e. list_families 的 inputSchema 与工具数：四个新参数都在，
   assert.ok(un);
   assert.match(String(un.inputSchema.properties.confirm.description), /布尔 true/);
   assert.match(un.description, /bundled/);
+});
+
+// ═══════════ 1.5.0：license 白名单对齐服务端真值 + 插件「运行中安装」自动修复 ═══════════
+//
+// 这一组的共同点仍是「回退实现就变红」：
+//   · license 白名单回退成 ["free","paid","timelimited","unknown"] → free 恒空、timelimited 不再报错；
+//   · coverage 回退 → 返回体里整个字段消失；
+//   · 合并分页回退 → list_fonts{license:"free"} 只发一次请求、total=0；
+//   · 瘦身视图回退 → 只剩 9 个字段、没有 running；
+//   · install 自动修复回退 → 第一次 os error 32 就把原始错误甩出来，请求序列对不上。
+
+/**
+ * 「服务端分类 → 字面」的桩：`limit=1` 的 coverage 请求与 `limit=2000` 的扫描分开答。
+ * 夹具都是小数字，不依赖真机规模。
+ */
+function licenseRouter(
+  totals: { faces: number; byClass: Record<string, number> },
+  facesByClass: Record<string, Array<{ id: string; family: string }>>
+) {
+  return (url: string) => {
+    const u = new URL(url);
+    const license = u.searchParams.get("license") ?? "";
+    const limit = Number(u.searchParams.get("limit") ?? "0");
+    const offset = Number(u.searchParams.get("offset") ?? "0");
+    if (limit === 1) {
+      const total =
+        license === "" ? totals.faces : (totals.byClass[license] ?? 0);
+      return json({ total, faces: [] });
+    }
+    const all = facesByClass[license] ?? [];
+    return json({
+      total: totals.byClass[license] ?? all.length,
+      offset,
+      limit,
+      faces: all.slice(offset, offset + limit),
+    });
+  };
+}
+
+test("P1-1a. fonts_by_license{license:'free'}：两类各扫一遍，totalFaces 相加、families 并集、breakdown 正确", async () => {
+  const facesByClass = {
+    free_commercial: [
+      { id: "fc1", family: "A" },
+      { id: "fc2", family: "A" },
+      { id: "fc3", family: "B" },
+    ],
+    free_personal: [
+      { id: "fp1", family: "B" },
+      { id: "fp2", family: "C" },
+    ],
+  };
+  const totals = {
+    faces: 20,
+    byClass: { free_commercial: 3, free_personal: 2, paid: 0, unknown: 15 },
+  };
+  const s = stubFetchByUrl(licenseRouter(totals, facesByClass));
+  try {
+    const out = await runTool("fonts_by_license", { license: "free" });
+    assert.equal(out.totalFaces, 5, "两类的 total 相加");
+    assert.equal(out.totalFamilies, 3);
+    assert.deepEqual(out.families, ["A", "B", "C"], "families 是两类并集（B 重复只算一次）");
+    assert.deepEqual(out.breakdown, { free_commercial: 3, free_personal: 2 });
+    assert.equal(out.pages, 2, "每个分类各翻 1 页");
+    assert.match(out.note, /聚合别名/);
+    const scanned = s.calls.filter((c) => c.url.includes("limit=2000"));
+    assert.equal(scanned.length, 2, "两个分类各扫一次");
+    assert.ok(scanned.some((c) => c.url.includes("license=free_commercial")));
+    assert.ok(scanned.some((c) => c.url.includes("license=free_personal")));
+    assert.ok(
+      !s.calls.some((c) => /license=free(&|$)/.test(c.url)),
+      "free 是别名，绝不能直接透传给服务端（服务端没有这个分类，只会回 0）"
+    );
+  } finally {
+    s.restore();
+  }
+});
+
+test("P1-1b. timelimited 在发请求前就被拒绝，并指路 free（不再静默回 0）", async () => {
+  const s = stubFetchByUrl(() => json({ total: 0, faces: [] }));
+  try {
+    await assert.rejects(
+      () => runTool("fonts_by_license", { license: "timelimited" }),
+      (e: Error) => {
+        assert.match(e.message, /服务端没有这个分类/);
+        assert.match(e.message, /license:"free"/);
+        return true;
+      }
+    );
+    await assert.rejects(
+      () => runTool("list_fonts", { license: "timelimited" }),
+      /服务端没有这个分类/
+    );
+    assert.equal(s.calls.length, 0, "白名单没通过就不该发任何请求");
+  } finally {
+    s.restore();
+  }
+});
+
+test("P1-1c. fonts_by_license 的 coverage：classified + unclassified === faces，缺口要写进 note", async () => {
+  const totals = {
+    faces: 25,
+    byClass: { free_commercial: 4, free_personal: 3, paid: 2, unknown: 11 },
+  };
+  const s = stubFetchByUrl(
+    licenseRouter(totals, { unknown: [{ id: "u1", family: "U" }] })
+  );
+  try {
+    const out = await runTool("fonts_by_license", { license: "unknown" });
+    assert.deepEqual(out.coverage, { faces: 25, classified: 20, unclassified: 5 });
+    assert.equal(out.coverage.classified + out.coverage.unclassified, out.coverage.faces);
+    assert.match(out.note, /5 个字面未分类/);
+    assert.match(out.note, /copyrightClass/);
+    assert.match(out.note, /list_fonts\{query\}/, "要给出「怎么查到未分类的那些」的路子");
+    const light = s.calls.filter((c) => c.url.includes("limit=1"));
+    assert.equal(light.length, 5, "全库 + 四类，一共 5 个轻量请求（不拉全量）");
+  } finally {
+    s.restore();
+  }
+});
+
+test("P1-1d. coverage 在 free 别名下照样给（两类的总数 + 未分类缺口）", async () => {
+  // 夹具照真机比例缩一点：真值是 957/184/38/5391，另有 325 面未分类。
+  // 这里只保证 faces = classified + unclassified（缺口不许算成负数）。
+  const totals = {
+    faces: 1295,
+    byClass: { free_commercial: 957, free_personal: 184, paid: 38, unknown: 91 },
+  };
+  const classified = 957 + 184 + 38 + 91;
+  const s = stubFetchByUrl(
+    licenseRouter(totals, {
+      free_commercial: [{ id: "fc1", family: "Inter" }],
+      free_personal: [{ id: "fp1", family: "Lora" }],
+    })
+  );
+  try {
+    const out = await runTool("fonts_by_license", { license: "free" });
+    assert.equal(out.totalFaces, 1141, "957 + 184");
+    assert.deepEqual(out.coverage, {
+      faces: 1295,
+      classified,
+      unclassified: 1295 - classified,
+    });
+    assert.equal(out.coverage.classified + out.coverage.unclassified, out.coverage.faces);
+    assert.match(out.note, /未分类/);
+  } finally {
+    s.restore();
+  }
+});
+
+test("P1-1e. list_fonts{license:'free'} 合并分页：第 2 页接着第 1 页、无重复、total 是两类之和", async () => {
+  const facesByClass = {
+    free_commercial: [
+      { id: "fc1", family: "A", style: "Regular", active: true },
+      { id: "fc2", family: "B", style: "Regular", active: false },
+      { id: "fc3", family: "C", style: "Regular", active: false },
+    ],
+    free_personal: [
+      { id: "fp1", family: "C", style: "Italic", active: false },
+      { id: "fp2", family: "D", style: "Regular", active: false },
+      { id: "fp3", family: "E", style: "Regular", active: false },
+    ],
+  };
+  const totals = {
+    faces: 6,
+    byClass: { free_commercial: 3, free_personal: 3, paid: 0, unknown: 0 },
+  };
+  const s = stubFetchByUrl(licenseRouter(totals, facesByClass));
+  try {
+    const p1 = await runTool("list_fonts", { license: "free", limit: 4 });
+    assert.equal(p1.total, 6, "total 是两类之和（不是单类）");
+    assert.deepEqual(
+      p1.faces.map((f: { id: string }) => f.id),
+      ["fc1", "fc2", "fc3", "fp1"],
+      "第 1 页 = 先 free_commercial 再 free_personal"
+    );
+    assert.equal(p1.hasMore, true);
+    assert.equal(p1.nextOffset, 4);
+    assert.equal(p1.merged, true);
+    assert.equal(p1.slim, true, "默认仍然是瘦身视图");
+    assert.deepEqual(p1.breakdown, { free_commercial: 3, free_personal: 3 });
+    assert.match(p1.note, /聚合别名/);
+
+    const p2 = await runTool("list_fonts", { license: "free", limit: 4, offset: 4 });
+    assert.deepEqual(
+      p2.faces.map((f: { id: string }) => f.id),
+      ["fp2", "fp3"],
+      "第 2 页接着第 1 页，不重头开始"
+    );
+    assert.equal(p2.hasMore, undefined, "到底了就不标 hasMore（与 list_fonts 同口径）");
+    assert.equal(p2.nextOffset, undefined);
+    const ids = [...p1.faces, ...p2.faces].map((f: { id: string }) => f.id);
+    assert.equal(new Set(ids).size, ids.length, "两页之间不能有重复字面");
+
+    // query / family 也要透传到两次分类扫描（否则 license:"free" + query 会静默丢过滤）
+    s.calls.length = 0;
+    await runTool("list_fonts", { license: "free", query: "Noto", limit: 2 });
+    assert.equal(s.calls.length, 2);
+    assert.ok(
+      s.calls.every((c) => c.url.includes("q=Noto")),
+      `两次分类扫描都要带上 query：${s.calls.map((c) => c.url).join(" | ")}`
+    );
+  } finally {
+    s.restore();
+  }
+});
+
+test("B3. list_plugins 瘦身视图变 10 个字段（含 running）：enabled 与进程是否活着是两件事", async () => {
+  const s = stubFetchByUrl(() =>
+    json({
+      total: 1,
+      plugins: [
+        {
+          id: "FM-ADOBE-FONT",
+          name: "Adobe 套字器",
+          version: "0.4.0",
+          enabled: true,
+          running: true,
+          bundled: false,
+          interpreter: "node",
+          error: null,
+          dir: "E:\\App\\FontManager\\plugins\\FM-ADOBE-FONT__helloooooseff",
+          menus: [{ on: "family", title: "应用到 Photoshop" }],
+          description: "上千字的描述",
+        },
+      ],
+    })
+  );
+  try {
+    const out = await runTool("list_plugins", {});
+    assert.deepEqual(Object.keys(out.plugins[0]).sort(), [
+      "bundled",
+      "dir",
+      "enabled",
+      "error",
+      "id",
+      "interpreter",
+      "menus",
+      "name",
+      "running",
+      "version",
+    ]);
+    assert.equal(out.plugins[0].running, true, "running 必须在瘦身视图里");
+    assert.equal(out.plugins[0].description, undefined, "描述仍然不该默认出现");
+    assert.match(out.note, /running/);
+    assert.match(out.note, /两个是两件事/);
+  } finally {
+    s.restore();
+  }
+});
+
+/** 造一个真的存在的 zip（parseZipPath 会 statSync，路径不存在就报错）。 */
+function makeTempZip(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zfm-plugin-zip-"));
+  const file = path.join(dir, "FM-FAKE.zip");
+  fs.writeFileSync(file, "PK\u0005\u0006");
+  return file;
+}
+
+/** 实测那条报错的原话形状：路径 + 文件 + 占用 + os error 32。 */
+const FAKE_PLUGIN_DIR = "E:\\App\\FontManager\\plugins\\FM-FAKE";
+const lockMessage = (file = "adobe-font.exe") =>
+  `写 ${FAKE_PLUGIN_DIR}\\${file} 失败：另一个程序正在使用此文件，进程无法访问。 (os error 32)`;
+const fakePlugin = (over: Record<string, unknown> = {}) => ({
+  id: "FM-FAKE",
+  name: "假插件",
+  version: "0.4.0",
+  enabled: true,
+  running: true,
+  dir: FAKE_PLUGIN_DIR,
+  ...over,
+});
+
+test("P1-2a. install_plugin：插件在跑 → 自动停用 → 轮询 running=false → 重试一次 → 恢复启用", async () => {
+  const zip = makeTempZip();
+  const s = stubFetch([
+    () => json({ error: lockMessage() }, 400), // ① 首次安装失败（os error 32）
+    () => json({ plugins: [fakePlugin()] }), // ② GET /plugins 找到它
+    () => json({ ok: true, enabled: false }), // ③ 停用
+    () => json({ plugins: [fakePlugin({ enabled: false, running: false })] }), // ④ 轮询：退了
+    () => json({ ok: true, id: "FM-FAKE", name: "假插件", version: "0.4.1", restarted: false }), // ⑤ 重试
+    () => json({ ok: true, enabled: true }), // ⑥ 恢复启用
+    () => json({ plugins: [fakePlugin({ version: "0.4.1" })] }), // ⑦ 复核
+  ]);
+  try {
+    const out = await runTool("install_plugin", { path: zip });
+    assert.equal(out.retried, true);
+    assert.equal(out.stoppedForInstall, true);
+    assert.equal(out.restarted, true);
+    assert.equal(out.verified, true);
+    assert.equal(out.enabled, true);
+    assert.equal(out.running, true);
+    assert.equal(out.version, "0.4.1");
+    assert.equal(out.warning, undefined, "版本对得上就不该吓人");
+    assert.match(out.note, /停用/);
+    assert.deepEqual(
+      s.calls.map((c) => `${c.method} ${new URL(c.url).pathname}`),
+      [
+        "POST /api/v1/plugins/install",
+        "GET /api/v1/plugins",
+        "POST /api/v1/plugins/FM-FAKE/enable",
+        "GET /api/v1/plugins",
+        "POST /api/v1/plugins/install",
+        "POST /api/v1/plugins/FM-FAKE/enable",
+        "GET /api/v1/plugins",
+      ],
+      "顺序：装 → 查 → 停 → 轮询 → 重装 → 恢复 → 复核"
+    );
+    assert.deepEqual(s.calls[2].body, { enabled: false });
+    assert.deepEqual(s.calls[5].body, { enabled: true });
+    assert.equal(
+      s.calls.filter((c) => c.url.includes("/plugins/install")).length,
+      2,
+      "安装只重试一次"
+    );
+  } finally {
+    s.restore();
+  }
+});
+
+test("P1-2b. install_plugin：取不到插件目录 → 不做自动修复，但文案要点明「多半是插件正在运行」", async () => {
+  const zip = makeTempZip();
+  const s = stubFetch([
+    () => json({ error: "写 adobe-font.exe 失败：另一个程序正在使用此文件 (os error 32)" }, 400),
+  ]);
+  try {
+    await assert.rejects(
+      () => runTool("install_plugin", { path: zip }),
+      (e: Error) => {
+        assert.match(e.message, /多半是插件正在运行/, "不能只把 os error 32 甩出去");
+        assert.match(e.message, /set_plugin_enabled\{id:/, "要给下一步");
+        assert.match(e.message, /plugin\.json/, "要说清半更新风险");
+        assert.match(e.message, /备份还原/);
+        return true;
+      }
+    );
+    assert.equal(s.calls.length, 1, "取不到目录就不该去停别的插件");
+  } finally {
+    s.restore();
+  }
+});
+
+test("P1-2c. install_plugin：停用后重试仍失败 → 错误含三件事，且只重试一次", async () => {
+  const zip = makeTempZip();
+  const s = stubFetch([
+    () => json({ error: lockMessage() }, 400),
+    () => json({ plugins: [fakePlugin()] }),
+    () => json({ ok: true, enabled: false }),
+    () => json({ plugins: [fakePlugin({ enabled: false, running: false })] }),
+    () => json({ error: lockMessage("adobe-font.exe") }, 400),
+  ]);
+  try {
+    await assert.rejects(
+      () => runTool("install_plugin", { path: zip }),
+      (e: Error) => {
+        assert.match(e.message, /插件当时正在运行/, "① 说清原因");
+        assert.match(e.message, /set_plugin_enabled\{id:"FM-FAKE",enabled:false\}/, "② 给下一步");
+        assert.match(e.message, /plugin\.json/, "③ 警告半更新");
+        assert.match(e.message, /覆盖成新版本/);
+        assert.match(e.message, /从备份还原/);
+        assert.match(e.message, /停用状态/, "要交代它现在是停用的");
+        return true;
+      }
+    );
+    assert.equal(
+      s.calls.filter((c) => c.url.includes("/plugins/install")).length,
+      2,
+      "安装总共只发两次（首发 + 重试一次）"
+    );
+  } finally {
+    s.restore();
+  }
+});
+
+test("B7a. install_plugin：装完按 GET /plugins 的**真值**给 hint（复核到 enabled:true 就不再劝「未启用」）", async () => {
+  const zip = makeTempZip();
+  const s = stubFetch([
+    () => json({ ok: true, id: "FM-FAKE", name: "假插件", version: "0.4.1", restarted: true }),
+    () => json({ plugins: [fakePlugin({ version: "0.4.1" })] }),
+  ]);
+  try {
+    const out = await runTool("install_plugin", { path: zip });
+    assert.equal(out.verified, true);
+    assert.equal(out.enabled, true);
+    assert.equal(out.running, true);
+    assert.equal(out.version, "0.4.1");
+    assert.ok(
+      !String(out.hint ?? "").includes("未启用"),
+      `插件其实是启用的，不能再劝「未启用」：${out.hint}`
+    );
+    assert.equal(s.calls.length, 2, "install + 复核用的 GET /plugins");
+    assert.ok(s.calls[1].url.endsWith("/plugins"));
+  } finally {
+    s.restore();
+  }
+});
+
+test("B7b. install_plugin：复核到 enabled:false → hint 教怎么启用；版本不一致 → warning 指半更新", async () => {
+  const zip = makeTempZip();
+  const s = stubFetch([
+    () => json({ ok: true, id: "FM-FAKE", name: "假插件", version: "0.4.1", restarted: false }),
+    // 复核到的仍是旧版本、且没启用：典型的「manifest 新、二进制旧」
+    () => json({ plugins: [fakePlugin({ version: "0.4.0", enabled: false, running: false })] }),
+  ]);
+  try {
+    const out = await runTool("install_plugin", { path: zip });
+    assert.equal(out.verified, true);
+    assert.equal(out.enabled, false);
+    assert.match(out.hint, /未启用/);
+    assert.match(out.hint, /set_plugin_enabled\{id:"FM-FAKE",enabled:true\}/);
+    assert.match(out.warning, /0\.4\.1/);
+    assert.match(out.warning, /0\.4\.0/);
+    assert.match(out.warning, /旧的二进制|新文件没写进去/);
+    assert.equal(out.version, "0.4.0", "version 要取复核到的真值");
+  } finally {
+    s.restore();
+  }
+});
+
+test("P1-2d. 纯函数口径：isFileLockError / extractPluginDir / findPluginInList", () => {
+  // 实测四条占用特征都要认
+  for (const msg of [
+    lockMessage(),
+    "另一种写法：另一个程序正在使用此文件",
+    "The process cannot access the file because it is being used by another process.",
+    "EBUSY: resource busy",
+    "EPERM: operation not permitted",
+  ]) {
+    assert.equal(isFileLockError(msg), true, msg);
+  }
+  for (const msg of ["签名校验失败", "插件包不存在", ""]) {
+    assert.equal(isFileLockError(msg), false, msg);
+  }
+  assert.equal(isFileLockError(undefined), false);
+
+  // 只取 plugins 后的一层（服务端报错给的是文件全路径，dir 给的是插件目录）
+  assert.equal(extractPluginDir(lockMessage()), FAKE_PLUGIN_DIR);
+  assert.equal(extractPluginDir("插件包不存在：D:\\x\\FM.zip"), "", "没有 plugins 段就取不到");
+  assert.equal(extractPluginDir(""), "");
+
+  // dir 匹配大小写/尾斜杠不敏感（Windows）
+  const list = [{ id: "FM-FAKE", dir: FAKE_PLUGIN_DIR + "\\" }];
+  assert.deepEqual(findPluginInList(list, { dir: "e:/app/fontmanager/plugins/fm-fake" }), list[0]);
+  assert.deepEqual(findPluginInList(list, { id: "FM-FAKE" }), list[0]);
+  assert.equal(findPluginInList(list, { id: "FM-OTHER", dir: "E:\\nope" }), null);
+  assert.equal(findPluginInList(undefined, { id: "FM-FAKE" }), null);
+});
+
+test("P1-2e. install_plugin：停用后进程一直不退（running 恒 true）→ 约 3 秒后给超时文案，且**不再重试安装**", async () => {
+  // 为什么这条之前没人写：它要真等 9×300ms ≈ 2.7s，工程师当时嫌慢跳过了。
+  // 于是「停用后永远不退」这条分支从上线起**从没红过** —— 而它恰恰是「再覆盖一次
+  // 只会把半更新搞得更乱」的闸门：一旦这里判断错了（比如把 timeout 当 stopped），
+  // 就会在进程还活着的时候重试安装，回到原始 os error 32 + 半更新。
+  const zip = makeTempZip();
+  const s = stubFetch([
+    () => json({ error: lockMessage() }, 400), // ① 首次安装失败（os error 32）
+    () => json({ plugins: [fakePlugin()] }), // ② GET /plugins 找到它
+    () => json({ ok: true, enabled: false }), // ③ 停用
+    // ④～⑬ 轮询 10 次：running 一直是 true（stubFetch 耗尽后重复最后一个 handler）
+    () => json({ plugins: [fakePlugin({ enabled: false, running: true })] }),
+  ]);
+  const startedAt = Date.now();
+  try {
+    await assert.rejects(
+      () => runTool("install_plugin", { path: zip }),
+      (e: Error) => {
+        assert.match(e.message, /running 仍是 true/, "要说清「它就是没退」");
+        assert.match(e.message, /10 次/, "要报轮询了多少次，否则用户无从判断等了多久");
+        assert.match(e.message, /没有\*{0,2}再重试安装/, "要明确「没有撞第二次」");
+        assert.match(
+          e.message,
+          /set_plugin_enabled\{id:"FM-FAKE",enabled:true\}/,
+          "它现在停在 enabled:false，必须给恢复开关"
+        );
+        assert.match(e.message, /plugin\.json/, "半更新警告不能因为超时就丢");
+        return true;
+      }
+    );
+    const elapsed = Date.now() - startedAt;
+    assert.ok(elapsed >= 2500, `轮询得等够（9×300ms≈2.7s），实测只用了 ${elapsed}ms`);
+    assert.equal(
+      s.calls.filter((c) => c.url.includes("/plugins/install")).length,
+      1,
+      "超时后**不能**重试安装"
+    );
+    assert.equal(
+      s.calls.filter((c) => c.url.endsWith("/plugins")).length,
+      11,
+      "GET /plugins 应 1 次定位 + 10 次轮询"
+    );
+  } finally {
+    s.restore();
+  }
+});
+
+// ───────────── 主理人追加要求（2026-11-30，QA P3-1）：漏报 running 不许当「已停」─────────────
+//
+// 这一组钉的是「代码没照自己的注释写」：`pollPluginSettled` 的注释写 `running === false`，
+// 实现却是 `running !== true` —— 于是服务端**没返回 running 字段**时第 1 次轮询就判「已停」，
+// 立刻重试安装。那正是这道闸门要防的场景：进程可能还活着 → 覆盖 exe → 又是一次
+// os error 32 + 半更新。现网 2.8.7 的 GET /plugins 必带 running，所以不发作，但判定不能靠这个巧合。
+
+test("P3-1. install_plugin：GET /plugins 漏报 running → 不许判「已停」、不重试安装，最终给「无法确认」文案", async () => {
+  const zip = makeTempZip();
+  const s = stubFetch([
+    () => json({ error: lockMessage() }, 400), // ① 首次安装失败（os error 32）
+    () => json({ plugins: [fakePlugin()] }), // ② 定位：当时 running 是 true
+    () => json({ ok: true, enabled: false }), // ③ 停用
+    // ④～⑬ 轮询 10 次：服务端**不返回 running 字段**（JSON 里没有这个键）
+    () => json({ plugins: [fakePlugin({ enabled: false, running: undefined })] }),
+  ]);
+  const startedAt = Date.now();
+  try {
+    await assert.rejects(
+      () => runTool("install_plugin", { path: zip }),
+      (e: Error) => {
+        assert.match(e.message, /没返回 running/, "要说清「服务端没给 running」，而不是「还在跑」");
+        assert.match(e.message, /无法确认/, "要说清这是无法确认，不是确认在跑");
+        assert.ok(
+          !/running 仍是 true/.test(e.message),
+          `漏报 running 不能套用「仍在跑」的文案：${e.message}`
+        );
+        assert.match(e.message, /没有\*{0,2}再重试安装/, "无法确认时更不能撞第二次");
+        assert.match(
+          e.message,
+          /set_plugin_enabled\{id:"FM-FAKE",enabled:true\}/,
+          "它现在停在 enabled:false，必须给恢复开关"
+        );
+        assert.match(e.message, /plugin\.json/, "半更新警告不能因为超时就丢");
+        return true;
+      }
+    );
+    const elapsed = Date.now() - startedAt;
+    assert.ok(elapsed >= 2500, `漏报时要继续轮询到 timeout（9×300ms≈2.7s），实测 ${elapsed}ms`);
+    assert.equal(
+      s.calls.filter((c) => c.url.includes("/plugins/install")).length,
+      1,
+      "`running` 缺失＝未确认，绝不能当「已停」去重试安装"
+    );
+    assert.equal(
+      s.calls.filter((c) => c.url.endsWith("/plugins")).length,
+      11,
+      "GET /plugins 应 1 次定位 + 10 次轮询（不许第 1 次就收工）"
+    );
+    assert.ok(
+      !s.calls.some((c) => c.body && (c.body as { enabled?: unknown }).enabled === true),
+      "超时路径不去恢复启用（进程状态不明时重启用只会更乱）"
+    );
+  } finally {
+    s.restore();
+  }
+});
+
+test("P3-2. install_plugin 复核：服务端没给 running → running:null + 「无法确认」hint（不许断言「进程没在跑」）", async () => {
+  const zip = makeTempZip();
+  const s = stubFetch([
+    () => json({ ok: true, id: "FM-FAKE", name: "假插件", version: "0.4.1", restarted: false }),
+    // 复核：插件已启用，但服务端这次没返回 running 字段
+    () => json({ plugins: [fakePlugin({ version: "0.4.1", running: undefined })] }),
+  ]);
+  try {
+    const out = await runTool("install_plugin", { path: zip });
+    assert.equal(out.verified, true);
+    assert.equal(out.enabled, true);
+    assert.equal(out.running, null, "没报就是 null —— 不能替服务端说成 false");
+    assert.equal(out.runningKnown, false);
+    assert.match(out.hint, /没返回 running|无法确认/, `hint 要说清无法确认：${out.hint}`);
+    assert.ok(
+      !/没在跑|running:false/.test(String(out.hint)),
+      `「没给」不能说成「没在跑」：${out.hint}`
+    );
+    assert.equal(out.warning, undefined, "版本对得上就不该吓人");
+    assert.equal(s.calls.length, 2, "install + 复核用的 GET /plugins");
+  } finally {
+    s.restore();
+  }
 });

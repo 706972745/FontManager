@@ -6,10 +6,52 @@ All notable changes to FontManager are documented here. The format follows
 
 ## [未发布]
 
-> MCP 服务器脚本（`mcp/index.mjs`，1.3.0 → 1.4.0）。它**不随安装包分发**，也不进 `v2.8.7` tag ——
+> MCP 服务器脚本（`mcp/index.mjs`，1.3.0 → 1.5.0）。它**不随安装包分发**，也不进 `v2.8.7` tag ——
 > 用 MCP 的话取仓库里的这份文件即可；安装包本身仍是 2.8.7。
 
-### 修复（MCP）
+### 修复（MCP 1.5.0 — 同事 140 条全量实测暴露的两条 P1）
+
+- **`license` 白名单与服务端真实分类不一致，导致「按版权查字体」沉默给出空结果**：MCP 只认
+  `free / paid / timelimited / unknown`，而服务端 `copyrightClass` 的真值是
+  `free_commercial`(957 面) / `free_personal`(184) / `paid`(38) / `unknown`(5391)，另有 **325 面为空**。
+  于是 `list_fonts{license:"free"}` 恒回 `total:0`、`fonts_by_license{free}` 恒 `totalFaces:0`，
+  四类合计 5429 ≠ 全库 6895 —— Agent 会照着答「你库里没有免费商用字体」，正是这套校验本该防住的错。
+  现在：白名单换成服务端四个真值；`free` 保留为**聚合别名**（= `free_commercial` + `free_personal`，
+  1141 面 / 242 族，`fonts_by_license` 给 `breakdown`）；`timelimited` 在发请求前就拒绝并指向
+  `license:"free"`（服务端没有这个分类，恒为空）；`fonts_by_license` 新增
+  `coverage{faces,classified,unclassified}`，用 `limit=1` 的轻量查询算出 6895 = 6570 + 325，
+  并在 `note` 里说明「另有 N 面未分类，任何分类都查不到」。
+- **`install_plugin` 在插件正在运行时失败，并留下「半更新」**：实测报
+  `HTTP 400：写 …\adobe-font.exe 失败：另一个程序正在使用此文件 (os error 32)`，而 `plugin.json`
+  已被覆盖成新版本、`list_plugins` 报新版本且 `error:null` —— 用户以为升级成功，实际二进制还是旧的；
+  README 却承诺「装的是正在运行的插件时会自动重启」。现在命中「文件被占用」时自动走
+  「从报错取插件目录 → `GET /plugins` 匹配 id → 停用 → 轮询 `running===false`（10×300ms，区分
+  stopped/gone/timeout）→ **只重试一次** → 恢复启用」，返回体带 `retried/stoppedForInstall/restarted`；
+  仍失败或轮询超时的文案都点明「插件正在运行」「先停用再装」以及「plugin.json 可能已被覆盖，用
+  `list_plugins` 核对版本」。
+
+### 改进（MCP 1.5.0）
+
+- **`install_plugin` 装完按真值复核**：服务端 install 响应没有 `enabled` 字段，此前靠「不是布尔就当
+  false」兜底（结果正确属巧合）。现在装完再 `GET /plugins` 复核 `enabled/running/version`，
+  返回 `verified:true`，`hint` 按真实状态给；复核版本与响应不一致时给 `warning`（半更新的症状）。
+- **`list_plugins` 瘦身视图补 `running`**（9 → 10 字段）：`enabled` 与 `running` 是两件事，
+  而「已启用但进程没跑」正是排查插件问题最需要看的那个状态。
+- **等插件进程退出时不替服务端猜**：判断「可以覆盖 exe 了」的条件收严成 `running === false`。
+  此前是 `running !== true`，于是服务端**没返回** `running` 也会被当成「已停」并立刻重试安装
+  （假 API 实测 66ms 就又装了一次，进程可能还活着）。现在缺失/非布尔一律继续轮询，等不到就走超时；
+  超时文案分「进程没退干净」与「服务端始终没报 `running`、无法确认」两种，两者都**不重试**。
+  装完复核同理：`running` 没给就报 `null` 并附 `runningKnown:false`，不再说成「进程没在跑」。
+- **`take_snapshot{families}` 的口径说清楚**：这些字族的**未启用**字面也会被收录，应用时会一并启用
+  （实测 718 个已启用字族 → 1706 条，而当时活跃字面只有 966）。
+- **`apply_snapshot` 说明耗时**：数百字面的批量应用实测可达数分钟（730 个停用用了 250 秒），
+  客户端工具超时不要立刻重试，先看 `list_snapshots` / `list_fonts` 的当前状态。
+- **`mcp/package.json` 版本与运行时 `serverInfo` 对齐**（此前 1.3.0 vs 1.4.0 两套口径）。
+- 根 `README.md`（中英）与 `mcp/README.md` 同步：license 取值与 `coverage`、`list_plugins` 字段表、
+  前置条件补一条「先去仓库取 `mcp/index.mjs`（安装包不含它）」、已知限制「取消收藏」改为
+  「MCP 未暴露（服务端有 `PUT /api/v1/curation/favorite`）」。
+
+### 修复（MCP 1.4.0）
 
 - **`uninstall_plugin` 的确认闸门曾接受字符串**：`confirm` 复用了「宽容布尔」解析器，于是
   `confirm:"true"` / `"yes"` / `1` 都被当成「用户点头」并**真的删掉插件目录** —— 这是整套 MCP 里

@@ -2,6 +2,31 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · MCP 第五轮：license 对齐服务端真值 + 运行中安装不再留半更新（slow 卡，S5 契约面）
+
+**来源**：同事 15:03 的 140 条全量实测（`spaces/2026-11-30-15-03-14/_fm_test/MCP测试报告.md`，134 PASS / 6 FAIL，P1×2 + P2×6）。用户 15:40：「看完后修复需要修复的内容，修复完成后上传。」
+
+**主理人先直连 API 复核（不是转述报告）**：`license=free` → **0**、`free_commercial` → **957**、`free_personal` → **184**、`paid` → **38**、`timelimited` → **0**（服务端无此分类）、`unknown` → **5391**、`FREE_COMMERCIAL` → 957（大小写不敏感）；`GET /fonts?limit=1` → 6895 ⇒ **325 面 `copyrightClass` 为 null**，6570+325=6895；`GET /plugins` 确有 `running`；`mcp/package.json` 仍是 1.3.0。
+
+**修法（`mcp/index.mjs` 1.4.0 → 1.5.0）**
+
+- **B1**：`LICENSE_CLASSES` = 服务端四真值；`free` 保留为**聚合别名**（`free_commercial` + `free_personal`：`fonts_by_license` 扫两类取并集 + `breakdown`，`list_fonts` 两类各翻页后进程内合并分页）；`timelimited` 发请求前拒绝并指向 `license:"free"`（服务端没有这个分类，恒为空 —— 继续接受就是继续沉默撒谎）；`fonts_by_license` 新增 `coverage{faces,classified,unclassified}`（`limit=1` 轻量算，不拉全量），note 说明「另有 N 面未分类，任何分类都查不到」。
+- **B2**：命中「文件被占用」（`os error 32` / `另一个程序正在使用` / `being used by another process` / `EBUSY` / `EPERM`）→ 从报错取 `…\plugins\<一层>` → `GET /plugins` 按 dir 匹配 id → 停用 → **轮询到 `running === false`**（10×300ms，stopped/gone/timeout 三态）→ **只重试一次** → 恢复启用；取不到目录时**不乱停**，直接给「多半是插件正在运行」+ 半更新警告。
+- **B7**：装完 `GET /plugins` 复核 `enabled/running/version`，`verified:true`，版本不一致给 `warning`（半更新症状）。
+- **B3** 瘦身补 `running`（10 字段）；**B6** 局部快照 note 写明「未启用字面也会被收录」；**B4** `apply_snapshot` 描述补「数百字面数分钟、超时别重试」；**B8** `mcp/package.json` 与 `SERVER_INFO` 同步 1.5.0。
+- **QA 抓到的 P3-1（本轮一并收）**：判「可以覆盖 exe」的条件从 `running !== true` **收严成 `running === false`** —— 假 API 实测漏报 `running` 时会在 **66ms** 内就重试安装（进程可能还活着）；现在缺失/非布尔一律继续轮询到超时、**不重试**，超时文案分「进程没退干净」/「无法确认」两支；复核同理报 `running:null` + `runningKnown:false`，不把「没给」说成「没跑」。连带修掉一处用户可见文案「但running」缺空格与一处 `still` 中文残词。
+
+**测试**：单测 42 → **57 条**（42→54 工程 + 55 QA 补超时 + 57 工程补缺字段两条）。反向验证五组：`isFileLockError` 恒 false 红 4 条、删 `projectPlugin.running` 红 1 条、`timeout`→`stopped` 原 54 条全绿（新用例红）、`=== false`→`!== true` 使 P3-1 红、复核回退使 P3-2 红（`false !== null`）。
+
+**门禁**：G1 OK / G2 `✓ built in 6.66s` / G3 611-610-0-1 / G4 `Finished 15.56s` / G5 `348 passed / 16 ignored` / G6 `FAIL 0 · WARN 2`（既有）/ G7 `on`；M6、M2-M3、M10 `81`、M11 `92 条 0 失效`、spec `通过`；M15 `slow`（S5 `mcp/index.mjs` + `mcp/README.md`、S7 8 文件/1484 行）；M1 `通过：9 个改动文件全部在写入范围内`。
+
+**隔离验证（未碰 `FM-ADOBE-FONT`）**：D1 自动修复 69ms（install 2 / enable 2 / GET 3）；D2 超时 2859ms、`install=1`；D3 无目录 `enable=0`；D4 复核 enabled:true 不再劝「未启用」；D5 版本不一致 `warning`；D6 漏报 `running` 2845ms、`install=1`、`enable` 仅 false。真机只读：`free` → 1141 面 / 242 族（168+74，交集 0）、五类 `coverage` 全 `6895=6570+325`、`list_fonts{free,query:"Noto"}` → 113（license+query 不丢 filter）。
+
+**未做（有意）**：不加新工具（B5 的 `font_detail`/收藏/标签/回收站等留作下一张卡）；不改 `src-tauri/`（325 面 null、apply 后台 job 都在服务端）；不 bump 2.8.7、不重打 tag。
+
+**涉及文件**：`mcp/index.mjs`、`mcp/README.md`、`mcp/package.json`、`tests/mcpTools.test.ts`、`README.md`、`CHANGELOG.md`、`CHANGELOG-agent.md`、`STATE.md`、`.spec/mcp-fifth-round/spec.md`、`docs/agents/cards/2026-11-30-mcp-fifth-round.md`
+
+
 ## 2026-11-30 · MCP 第四轮：卸载确认闸门严格化 + `list_families` 瘦身收尾（slow 卡，S5 契约面）
 
 **来源**：同事第二轮实测（`spaces/2026_11_30_12-16-07/deliverables/fontmanager-mcp-r2-test-report.md`，91 条驱动 + 33 条单测全过）剩 3 条 P2（N1/N2/N3）+ 1 条代码阅读发现（O4，`bundled` 无守卫）。用户 14:18 指示「自己还原 bug → 修复 → 分配子智能体 → 修完再完整测一遍 → 上传公开仓并覆盖 README，版本号仍 2.8.7」。

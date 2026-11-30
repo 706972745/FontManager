@@ -5,9 +5,11 @@
 
 ## 前置条件
 
-1. FontManager 在运行；
-2. FontManager → 设置 → 本地 API，开关打开（端口自动即可）；
-3. 服务器自己找 `api.json` 拿端口和令牌，**不需要你手动填**，装到哪儿都行 ——
+1. **把本目录的 `index.mjs` 取到本地**：安装包里**不含** `mcp/`，MCP 客户端配置里的路径
+   必须指向你自己放 `index.mjs` 的位置（零依赖，只要机器上有 Node.js）；
+2. FontManager 在运行；
+3. FontManager 设置 → 本地 API，开关打开（端口自动即可）；
+4. 服务器自己找 `api.json` 拿端口和令牌，**不需要你手动填**，装到哪儿都行 ——
    找的顺序见下面「服务发现顺序」。
    （重置令牌后不用改配置 —— api.json 会更新，MCP 下次调用自动用新的。）
 
@@ -89,18 +91,18 @@
 | `api_health` | 探活：版本、端口、字面/字族数、当前令牌的权限、重大操作是否开启 |
 | `list_fonts` | 查字体库：`query` / `family` / `license` / `limit` / `offset` / `full`。**默认瘦身**，`full:true` 才给原始字段 |
 | `list_families` | 字族名（去重）：`query` / `limit` / `offset` / `full`。**默认只回 200 条并分页**（整表约 88KB / 4215 条）。想知道某个字族的准确名字用 `query` 定位，别翻页 |
-| `fonts_by_license` | 按版权分类列字族（free / paid / timelimited / unknown），自动翻页拉全量 |
+| `fonts_by_license` | 按版权分类列字族：`free` / `free_commercial` / `free_personal` / `paid` / `unknown`，自动翻页拉全量。`free` 是**聚合别名**（= `free_commercial` + `free_personal`，实测 957+184=1141 面），返回体多 `breakdown`；另带 `coverage{faces,classified,unclassified}` 说明有多少面任何分类都查不到。详见下面「`license` 的取值与 `coverage`」 |
 | `activate_fonts` | 启用字族（写注册表，立刻在别的软件里可用） |
 | `deactivate_fonts` | 停用字族（系统字体改不动，会跳过并在结果里说明） |
 | `list_snapshots` | 快照列表：默认只给 `name` / `createdAt` / `entries`（条目数），`full:true` 才给 entries 明细 |
-| `take_snapshot` | 新建快照：不传 `families` = 收录当前已启用的全部字体（**全量快照**）。返回只给 `{ok,name,entries}` |
+| `take_snapshot` | 新建快照：不传 `families` = 收录当前已启用的全部字体（**全量快照**）。传 `families` = **局部快照**，收录这些字族的**全部**字面（含当前未启用的，应用时会一并启用）。返回只给 `{ok,name,entries}` |
 | `apply_snapshot` | 应用快照。⚠ **破坏性**：快照之外、当前已启用的库内字体会被停用，见下面「`apply_snapshot` 是破坏性操作」 |
 | `delete_snapshot` | 删除快照（试用 / 测试后收尾用） |
 | `rate_font` | 打 1~5 星（自动收进收藏），传 0 清除评分 |
-| `list_plugins` | 列出已装插件与启停 / 报错状态。**默认瘦身**（`id/name/version/enabled/bundled/interpreter/error/dir/menus`），`full:true` 才给原始全量数据；`query` 按 id / 名字过滤 |
+| `list_plugins` | 列出已装插件与启停 / 报错状态。**默认瘦身**（10 个字段：`id/name/version/enabled/running/bundled/interpreter/error/dir/menus`），`full:true` 才给原始全量数据；`query` 按 id / 名字过滤。`enabled` 是开关，`running` 是进程是否真的活着 —— 两个是两件事（服务端若没给 `running`，这份投影按 `false` 处理；`install_plugin` 的复核则如实报 `null` + `runningKnown:false`，不替服务端下结论） |
 | `set_plugin_enabled` | 启用 / 停用插件（对应插件中心的开关）。`enabled` 省略 = 启用，显式 `false` = 停用。只是**停用**，插件仍留在磁盘上 |
 | `uninstall_plugin` | **彻底卸载**插件：先停用再删插件目录。`confirm` 只认 JSON 布尔 `true`；内置插件（`bundled:true`）一律拒删；只删插件根目录下一层。返回体带 `stopped` 说明当时是否先停用过。见下面「`uninstall_plugin` 的 confirm 与路径守卫」 |
-| `install_plugin` | 从本地 zip 包安装或更新插件（`path` 必须是 `.zip` 绝对路径）。装的是正在运行的插件时会自动重启；装完**默认未启用**，返回体带 `hint` 说怎么开 |
+| `install_plugin` | 从本地 zip 包安装或更新插件（`path` 必须是 `.zip` 绝对路径）。装的是正在运行的插件时会自动重启；**撞上「插件正在运行 → 二进制被占用」会自动修复**（停用 → 轮询到 `running === false` → 重试一次 → 恢复启用；`running` 缺失时按「未确认」继续轮询），装完再复核一次真实状态。装完**默认未启用**，返回体带 `hint` 说怎么开。见下面「`install_plugin` 撞上「插件正在运行」」 |
 | `list_runtimes` | 插件运行时（Python / Node.js）的版本、体积、被谁占用；插件跑不起来时先看它 |
 
 ### 分页与体积约定
@@ -112,6 +114,43 @@
   返回体是 `{total, families, hasMore, nextOffset, slim, note}`，默认视图约 3.9KB。
   要某个字族的准确名字请用 `query`（大小写无关子串匹配），**别靠翻页找**；确实要看全表才传 `full:true`。
 - `fonts_by_license` 自己翻页（页大小 2000，最多 20 页）；只有撞到安全上限时 `truncated` 才为 `true`，并附 `note` 说明拉到哪了。
+  它另外会打 5 个 `limit=1` 的轻量请求算 `coverage`（全库 total + 四个分类 total），所以一次调用大约 2~8 个请求。
+
+### `license` 的取值与 `coverage`
+
+服务端（2.8.7）的版权分类字段是 `copyrightClass`，**只有四个真值**：
+`free_commercial`（实测 **957** 面）、`free_personal`（**184**）、`paid`（**38**）、
+`unknown`（**5391**）。全库 6895 面里，这四个分类合计只覆盖 **6570** 面 ——
+**另有 325 面的 `copyrightClass` 是空的**，任何 `license` 都查不到。
+
+所以 MCP 的取值是：
+
+| 取值 | 含义 | 实测 |
+|---|---|---|
+| `free` | **聚合别名**（不是服务端分类）= `free_commercial` + `free_personal`。`fonts_by_license` 会两类各扫一遍、`families` 取并集、`totalFaces` 相加并给 `breakdown`；`list_fonts{license:"free"}` 会把两类都拉下来再按 `offset/limit` 切片 | 1141 面 |
+| `free_commercial` | 可免费商用 | 957 面 |
+| `free_personal` | 仅限个人使用 | 184 面 |
+| `paid` | 付费 | 38 面 |
+| `unknown` | 未判定 / 未知 | 5391 面 |
+
+1.4.0 及以前的白名单是 `free / paid / timelimited / unknown`，与服务端**完全对不上**：
+`license=free` 恒返回 `total:0`、`timelimited` 也是 0，而服务端对不认识的分类不报错、
+只回空集合 —— 于是「空」看起来和「真的没有」一模一样，Agent 会答「你库里没有免费商用字体」。
+现在 `timelimited` 会被**明确拒绝**（文案说清「服务端没有这个分类」并指路 `free`），
+其余非法值也报错并列出全部可取值。
+
+`fonts_by_license` 的返回体多一个 `coverage`：
+
+```json
+{ "license": "free", "totalFaces": 1141, "totalFamilies": 242,
+  "breakdown": { "free_commercial": 957, "free_personal": 184 },
+  "coverage": { "faces": 6895, "classified": 6570, "unclassified": 325 },
+  "note": "…；另有 325 个字面未分类（copyrightClass 为空），任何分类都查不到 —— 用 list_fonts{query} 或全库清点…" }
+```
+
+`coverage.classified + coverage.unclassified === coverage.faces` 恒成立。报「未分类」时
+别把它算进任何一类：**说「paid 38 面」是对的，说「全库只有 6570 面」就错了**。
+要找那 325 面只能靠 `list_fonts{query}` 或全库清点 —— 服务端没有「未分类」这个分类。
 
 ### 瘦身约定：默认瘦，全量要显式要（`full: true`）
 
@@ -125,7 +164,7 @@ MCP 的返回体会被 Agent 整段读进上下文，而服务端几个接口的
 | `list_families` | 只回 `limit` 条（默认 200）+ `total`/`hasMore`/`nextOffset`，`query` 先在 MCP 层过滤 | 全部字族名（不做投影，只是不分页） | 默认 3.9KB；`full:true` **88,202 B**（整表 4215 条） |
 | `list_snapshots` | `{name, createdAt, entries: <条目数>}` | 带每条的 `family/key/style/system` 明细 | 2 份快照：188KB → 0.5KB |
 | `take_snapshot` | `{ok, name, entries: <条目数>}` | 无（本工具不提供 full，要看全表用 `list_snapshots{full:true}`） | 全量快照一次：336KB → 约 0.3KB（按字段估算，没为量体积真去建快照） |
-| `list_plugins` | 9 个字段 + `menus` 按挂点分组只留短标签 | manifest 原始字段（`description` 单个上千字） | 单插件 2.9KB → 1.1KB |
+| `list_plugins` | 10 个字段（含 `running`）+ `menus` 按挂点分组只留短标签 | manifest 原始字段（`description` 单个上千字） | 单插件 2.9KB → 1.1KB |
 
 > `list_fonts` 默认视图剩下的 10 个字段里，`id` 与 `path` 是长路径（本机一条 ≈ 120 字节），
 > 所以 50 条仍有 17.8KB。还想更省就 `limit` 小一点、用 `family` 精确查，或按 `offset` 分页。
@@ -141,6 +180,24 @@ MCP 的返回体会被 Agent 整段读进上下文，而服务端几个接口的
 - 想「还原到某个状态」→ 只能用**全量快照**（`take_snapshot` 不传 `families`）；
 - 应用任何快照前 → 先 `take_snapshot` 建一份当前状态的全量快照当退路；
 - 返回体里 `report.deactivated > 0` 时会追加 `warning`（停了多少个）与 `hint`（怎么恢复）。
+
+#### 它可能跑好几分钟（客户端超时别立刻重试）
+
+大批量实测可达数分钟：**停用 730 个字面用了 250 秒**。MCP 客户端（或 Agent 自己的
+工具超时）可能在服务端还在干活时就先报「超时」—— 这时候**不要立刻重试**：
+
+1. 先 `list_snapshots` 看快照还在不在、`list_fonts` 看当前 `active` 分布；
+2. 很可能它已经在跑（重试会让两次「快照即全集」互相踩），或者其实已经做完了；
+3. 真需要中止就等这一轮跑完再说 —— 半途重试是最容易把库搞成一半新一半旧的做法。
+
+### 局部快照收的是「这个字族的全部字面」
+
+`take_snapshot{families:[…]}` 不是「记下这些字族里**已启用**的那几个」，而是
+「记下这些字族的**全部**字面」—— 包括当前没启用的。应用它会把这些字面**一并启用**。
+
+实测：库里 718 个已启用字族，按这些字族建局部快照得到 **1706 条** entry，而当时
+活跃字面只有 **966** 个。也就是说应用这份快照会额外启用约 740 个字面，同时把快照
+之外的库内字体全部停用。建之前想清楚，或者干脆用全量快照。
 
 ### `uninstall_plugin` 的 confirm 与路径守卫
 
@@ -172,13 +229,80 @@ MCP 的返回体会被 Agent 整段读进上下文，而服务端几个接口的
     1.3.0 及以前停用是「静默发生」的，Agent 不知道自己刚停了一个正在跑的插件。
 - 插件中心可能仍显示它，重扫后消失；要重新装就再用 `install_plugin`。
 
+### `install_plugin` 撞上「插件正在运行」
+
+服务端 `POST /plugins/install` 是**先在原地覆盖文件**。插件正在跑的时候，Windows 不允许
+覆盖它自己的可执行文件，于是服务端回：
+
+```
+HTTP 400：写 E:\…\plugins\FM-ADOBE-FONT__helloooooseff\adobe-font.exe 失败：
+另一个程序正在使用此文件，进程无法访问。 (os error 32)
+```
+
+1.4.0 及以前 MCP 把这句话原样甩给用户就结束了 —— 而那一刻 **`plugin.json` 已经被覆盖成
+新版本、可执行文件还是旧的**，`list_plugins` 还报 `error:null`。插件就这么坏在半路上，
+用户只知道「写文件失败」。
+
+现在 MCP 会自己修（顺带把这条路径的事件都写进返回体）：
+
+1. 只在文案命中占用特征（`os error 32` / 「另一个程序正在使用」/ `being used by another
+   process` / `EBUSY` / `EPERM`）时才动手；包坏了、没权限这类失败照原样抛，不拿停用当万能药；
+2. 从文案里取出目标插件目录（`…\plugins\<一层>`），`GET /plugins` 按 `dir`（大小写不敏感）
+   匹配出 `id` 与 `enabled`；
+3. 若 `enabled: true` → `set_plugin_enabled{enabled:false}`，然后**轮询** `GET /plugins`
+   （最多 10 次、每次 300 ms）直到服务端**明确**回 `running === false`、或插件已不在列表里 ——
+   不盲等固定时长就动手，那等于再撞一次同一堵墙。判定是严格三态的：
+   - `running === false` → 才认为进程已退，可以覆盖；
+   - `running === true` → 还在跑，继续等；
+   - `running` **缺失 / `null` / 非布尔** → 服务端没给出可判定的值，**同样继续等**（当「未确认」处理）。
+     这条 1.5.0 初版写成 `running !== true` 就当已停，结果服务端一旦漏报 `running`，
+     第 1 次轮询就会判「已停」并立刻重装 —— 而那正是进程可能还活着、覆盖 exe 要撞 `os error 32` 的场景；
+4. `POST /plugins/install` **只重试一次**；
+5. 成功 → 原来启用的就恢复启用，返回 `{…, retried:true, stoppedForInstall:true,
+   restarted:<bool>, note:"…"}`；仍失败 → 抛错，文案必须含三件事：
+   ① 插件当时**正在运行**；② 下一步 `set_plugin_enabled{id,enabled:false}` 后重装；
+   ③ ⚠ **上一次安装可能已把 `plugin.json` 覆盖成新版本、而可执行文件仍是旧的**，
+   请用 `list_plugins` 核对 `version`，必要时从备份还原。
+
+取不到插件目录、或轮询到超时，就**不做**盲目覆盖。超时分开两支说，因为下一步完全不同：
+
+- **进程没退干净**（最后观察到的 `running === true`）：「…轮询了 10 次（每次 300 ms）等它的进程退出，
+  但 running 仍是 true（进程没退干净），**没有**再重试安装 —— 此时再覆盖一次只会把半更新弄得更乱。」
+- **无法确认**（服务端始终没返回 `running`）：「…但服务端始终没返回 running（无法确认进程是否已退出），
+  **没有**再重试安装 —— 在无法确认的情况下覆盖 exe，很可能又是一次 os error 32 和新的半更新。」
+
+两支都保留「没有再重试安装」+ 恢复开关（`set_plugin_enabled{id,enabled:true}`）+ 半更新警告。
+取不到目录时文案点明「多半是插件正在运行」，同样给下一步和恢复开关的名字。
+
+### 装完的那次复核（`verified`）
+
+服务端 install 响应只有 `{ok, id, name, version, restarted}` —— 里面**没有 `enabled`**。
+1.4.0 的做法是「响应里没有就当 false」，于是每次装完都劝用户「插件未启用」，哪怕它其实
+正开着（装正在运行的插件时服务端会 `restart_if_running`）。
+
+现在装完会再 `GET /plugins` 一次，按**真值**给 `hint`，并让返回体带上：
+
+| 字段 | 含义 |
+|---|---|
+| `verified` | `true` = 复核过（在 `list_plugins` 里找到了这个插件）；`false` = 没找到，`hint` 会教怎么确认 |
+| `enabled` | 复核到的真实开关（布尔） |
+| `running` | 复核到的进程状态：`true` / `false`，或 **`null`** = 服务端这次**没返回** `running`、无法确认（没报就是没报，不会替服务端说成 `false`） |
+| `runningKnown` | 服务端这次到底有没有给 `running`（布尔）。`false` 时 `running` 必为 `null`，`hint` 说「无法确认进程状态」而不是「进程没在跑」 |
+| `version` | 复核到的版本（优先于安装响应里的 `version`） |
+| `warning` | 仅当「安装响应说的版本 ≠ 复核到的版本」时出现 —— 那正是「旧二进制还在跑」或「新文件没写进去」的症状 |
+
+`enabled:true` 时不再有「未启用」的 hint；`enabled:true` 且 `running:false` 会明确说
+「服务端「再启用一次」不会把它拉起来，要重启请先 `enabled:false` 再 `true`」；
+`enabled:true` 但 `runningKnown:false`（服务端没报 `running`）则说「无法确认进程状态，
+去插件中心看或稍后再 `list_plugins`，别再重复安装」—— 不把「没给」说成「没跑」。
+
 ### 参数校验（比 API 更严，故意的）
 
 | 参数 | 规则 | 为什么 |
 |---|---|---|
 | `rate_font.stars` | 整数 `0..5`，缺省直接报错 | 服务端对 `>5` 的处理是**删掉**已有评分还回 200；缺省被当 0 同样是删除 |
 | `rate_font.family` | 必须已存在于库中 | 服务端不查库，给个不存在的名字也会成功，凭空产生幽灵评分 |
-| `license` | 只认 `free/paid/timelimited/unknown` | 非法值服务端会静默返回空集合，看起来像「这个分类没有字体」 |
+| `license` | 只认 `free / free_commercial / free_personal / paid / unknown`（`free` 是前两类的聚合别名）；`timelimited` 明确拒绝 | 非法值服务端会静默返回空集合，看起来像「这个分类没有字体」；`timelimited` 在服务端根本不存在、恒为空 |
 | `limit` / `offset` | 整数，`limit ≥ 1` 且 `≤ 200`，`offset ≥ 0`（`list_fonts` / `list_families` 同口径） | 服务端会把 `abc` 静默当成默认值 |
 | `families` / `name` | 非空字符串 / 非空数组 | 空数组过去会发出去，结果毫无意义 |
 | `list_families.query` | 字符串，大小写无关子串匹配；无命中返回 `total:0` + 空数组，**不是**错误 | 整表 4215 条，靠翻页找名字既慢又费上下文 |
@@ -194,7 +318,7 @@ MCP 的返回体会被 Agent 整段读进上下文，而服务端几个接口的
 1. **`apply_snapshot` 会给同名重复副本多启用一份**：如果库里存在与已启用字体 PostScript 名相同的副本文件（例如 `54.library\images\*.info\` 里那些），应用快照时这些副本也会被写进注册表，注册表里出现 `(2)` 同名项。根因在服务端 `services/snapshot.rs::apply`（按 PostScript 名判「在不在快照里」，同键的所有副本都算在册）。**在修复前不要把它当成「还原到某个状态」的可靠手段。**
 2. **`list_fonts` 的 `active` 字段可能是旧值**：它来自「最近一次扫描」的内存快照，API 启停字体后不会刷新，要等下次扫描。想确认启停是否生效，看 `activate_fonts` / `deactivate_fonts` 的返回与系统字体列表，别只信 `active`。
 3. `rate_font` 的越界校验只做在 MCP 层：直接用 HTTP 调 `/curation/rating` 传 `stars=6` 仍会删评分。
-4. **`rate_font {stars: 0}` 只清评分，不动收藏**：打分时会自动收进收藏，但清除评分不会撤收藏（服务端行为如此），目前也没有「取消收藏」的工具。清完想撤收藏，暂时只能去界面里点。
+4. **`rate_font {stars: 0}` 只清评分，不动收藏**：打分时会自动收进收藏，但清除评分不会撤收藏（服务端行为如此）。「取消收藏」**MCP 未暴露**（服务端有 `PUT /api/v1/curation/favorite`，只是没做成工具 —— 这一轮不加工具，工具数保持 16）。清完想撤收藏，暂时只能去界面里点。
 5. **`uninstall_plugin` 是 MCP 层替服务端「代劳」**：本地 API 只有 `GET /plugins`、`POST /plugins/{id}/enable`、`POST /plugins/install`、`GET /runtimes` 这几条插件路由（`src-tauri/src/api.rs`），**没有 uninstall / remove**。所以卸载 = 先 `set_plugin_enabled{enabled:false}` 再删目录，删完插件中心可能还显示它，重扫后消失；如果服务端以后加了 uninstall 路由，这个工具应改成走服务端。
 6. **`set_plugin_enabled` 的「启用」不是重启**：如果插件是 `enabled: true` 但进程已经退了（`running: false`），再调一次「启用」不会把它拉起来（服务端会回「这个插件已经在运行」），MCP 这边识别到状态一致就直接返回 `changed: false` 并给出提示 —— 真需要重启就先 `enabled: false` 再 `true`。
 7. **服务端错误文案是「翻译」过的**：`call()` 在抛错前会把 `/api/v1/...` 路由换成工具名（`humanizeServerError`）。如果服务端以后加新路由，记得同步 `toolForRoute` 的表，否则那条路由会原样露出来。
