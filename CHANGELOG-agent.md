@@ -12,6 +12,16 @@
 
 **涉及文件**：`src/workshop/i18n.ts`、`README.md`、`docs/PLUGINS.md`、`docs/agents/cards/2026-11-30-workshop-copy-refresh.md`、`CHANGELOG-agent.md`、`STATE.md`；跨仓 `Manager-Workshop/README.md`、`panel-fm-meta.json`。
 
+## 2026-11-30 · `docs/PLUGINS.md` 新增「让 AI 帮你写插件」
+
+**来源**：用户要求让写插件的人知道「除了插件库地址还要知道什么」，并确认要写进公开文档。
+
+**新增内容**：三条链接（本文件规范 / Manager-Workshop 上架规则 / Manager-Plugin 官方源码）+ 可直接复制的提示词 + AI 最常踩的五个坑（入口后缀、ID 与目录名、`files` 登记、权限名、stdout 只能写 JSON）+ 一个 27 行最小可运行示例（`FM-DEMO-HELLO`：读 `init`、接 `context-menu`、发 `toast`）。
+
+**示例实测**：把文档里的代码块原样抽出，放进 `plugins/FM-DEMO-HELLO__alice/`，`validate_plugins.py --root .` → `校验通过：4 个插件`（含 `FM-DEMO-HELLO__alice (1338 字节, 2 个文件)`）；按协议喂 `init` + `invoke` → 输出 `{"type":"log",…}` 与 `{"type":"toast","message":"你点的是：思源宋体"}`，EXIT 0。
+
+**涉及文件**：`docs/PLUGINS.md`、`CHANGELOG-agent.md`、`STATE.md`。
+
 ## 2026-11-30 · 插件中心放开随包文件类型（任何语言写的插件都能上传）
 
 **用户指令**：插件中心的上传与软件插件系统都允许非 exe/dll 文件；插件 ID 仍必须是 `FM-XXX-XXX`；支持的后缀、语言、命名要写进公开仓说明文档。随包文件策略由用户选定「黑名单：几乎全放开」。
