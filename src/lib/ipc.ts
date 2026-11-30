@@ -232,6 +232,45 @@ export interface DedupeReport {
   skippedPartial: number;
 }
 
+/**
+ * 「修复字体注册表重名」里的单条处理结果
+ * （见 src-tauri 的 `registry_repair` 命令）。
+ *
+ * 背景：快照 / 批量启用早期版本给同名副本各写了一条 HKCU 字体注册表项，
+ * 系统字体列表里于是出现没有基名的 `(2)` 项。后端逐条判定怎么处理，
+ * 前端只负责把结果讲清楚。
+ */
+export interface RegistryRepairItem {
+  /** 注册表项里登记的字族名 */
+  name: string;
+  /** 该项指向的字体文件绝对路径 */
+  path: string;
+  /** rename = 补上基名、remove = 删掉多余项、keep = 看起来合理，不动 */
+  action: "rename" | "remove" | "keep";
+  /** action 为 rename 时的新名字（其余情况为 null） */
+  newName?: string | null;
+  /** 为什么这么处理（给用户看的一句话，后端已本地化前的原始描述） */
+  reason: string;
+}
+
+/** 「修复字体注册表重名」的结果（dryRun = true 时只统计，不写注册表） */
+export interface RegistryRepairReport {
+  dryRun: boolean;
+  /** 扫过的注册表项数量 */
+  scanned: number;
+  /** 疑似没有基名的重名项数量（0 = 无需修复） */
+  orphans: number;
+  renamed: number;
+  removed: number;
+  kept: number;
+  failed: number;
+  /** 真修时的注册表备份文件路径（dryRun 时为 null） */
+  backupPath?: string | null;
+  items: RegistryRepairItem[];
+  /** 后端补充的说明行（例如权限不足、已存在同名项） */
+  notes: string[];
+}
+
 /** 目标软件的预热进度（底部指示条用）：百分比到 100 表示随时可以立刻应用字体 */
 export interface AppWarm {
   id: AdobeApp;
@@ -657,6 +696,12 @@ export const ipc = {  getSettings: () => invoke<AppSettings>("get_settings"),
     invoke<DedupeReport>("dedupe_font_library", { dryRun }),
   /** 按归置清单把搬走的字体原路退回（原位被占用则跳过，不覆盖） */
   restoreDedupedFonts: () => invoke<DedupeReport>("restore_deduped_fonts"),
+  /**
+   * 修复 HKCU 字体注册表里的重名项（快照 / 批量启用的历史遗留）。
+   * dryRun = true 只读扫描，不动任何注册表项；真修前后端会先备份。
+   */
+  registryRepair: (dryRun: boolean) =>
+    invoke<RegistryRepairReport>("registry_repair", { dryRun }),
   /**
    * 把字体应用到目标软件。
    * aliases 是「本地化族名」的候选串（如「思源宋体 CN」「思源宋体 CN Bold」）：

@@ -87,7 +87,7 @@ const SETTINGS_NAV: {
     key: "library",
     label: "settings.library",
     icon: FolderSync,
-    kw: "字体库 library 文件夹 folder 目录 监视 watch 自动启用 auto activate 扫描 去重 dedupe",
+    kw: "字体库 library 文件夹 folder 目录 监视 watch 自动启用 auto activate 扫描 去重 dedupe 注册表 registry 重名",
   },
   {
     key: "integrations",
@@ -321,6 +321,13 @@ export function SettingsOverlay() {
   /** 目录名重算对话框（版权判定 v7 的迁移入口，默认只预演） */
   const [resyncOpen, setResyncOpen] = useState(false);
   /**
+   * 「修复字体注册表重名」的二次确认状态（见下方 onRegistryRepairClick）。
+   * `repairArmed` 为 true 时修复按钮的文案变成「确认修复」，再点才真的写注册表；
+   * `repairArmTimer` 是自动复位的计时器（面板卸载时必须清掉，否则会对已卸载组件 setState）。
+   */
+  const [repairArmed, setRepairArmed] = useState(false);
+  const repairArmTimer = useRef<number | null>(null);
+  /**
    * 「导出时连字体文件一起打包」的选择。
    *
    * 记在本机（localStorage）：这是个使用习惯，不是数据 —— 用户决定搬家一次，
@@ -357,7 +364,27 @@ export function SettingsOverlay() {
   useEffect(() => {
     // 设置面板关掉时一并收掉子对话框：不然它会浮在一个已经消失的面板上方
     if (!openState) setResyncOpen(false);
+    // 关面板时「修复注册表」的武装状态也一起复位：下次打开设置不该一进来就是
+    // 「确认修复」的待确认状态（计时器同样要清，不然它会对已复位/已卸载的组件 setState）
+    if (!openState) {
+      setRepairArmed(false);
+      if (repairArmTimer.current !== null) {
+        window.clearTimeout(repairArmTimer.current);
+        repairArmTimer.current = null;
+      }
+    }
   }, [openState]);
+
+  useEffect(
+    () => () => {
+      // 组件真的卸载时计时器还在跑 → 清掉，避免对已卸载组件 setState
+      if (repairArmTimer.current !== null) {
+        window.clearTimeout(repairArmTimer.current);
+        repairArmTimer.current = null;
+      }
+    },
+    [],
+  );
 
   // ── 1.3.0：本地 API 与插件 ──
   const [api, setApi] = useState<Awaited<ReturnType<typeof ipc.apiStatus>> | null>(null);
@@ -852,6 +879,91 @@ export function SettingsOverlay() {
     } catch (e) {
       toast.error(t("settings.dedupeFailed"), String(e));
     }
+  };
+
+  /**
+   * 「修复字体注册表重名」。预演只读；真修前后端先备份注册表。
+   * 修完必须重扫一次 —— 注册表里的重名项没了，字体列表也要跟着刷新，
+   * 否则用户看到的名字还是旧的（与「归置重复字体」后同一处理）。
+   */
+  const runRegistryRepair = async (dryRun: boolean) => {
+    try {
+      const r = await ipc.registryRepair(dryRun);
+      // 后端补充说明（「有 N 条路径已不存在」这类），没有就不挂 detail
+      const notes = r.notes.join("；");
+      const detail = notes.length > 0 ? notes : undefined;
+      // 一条都没有 → 无需修复。预演和真修都这么提示，别让用户以为「没生效」
+      if (r.orphans === 0) {
+        toast.info(t("settings.registryRepairNone"), detail);
+        return;
+      }
+      if (dryRun) {
+        toast.info(
+          t("settings.registryRepairPreviewResult", { rename: r.renamed, remove: r.removed }),
+          detail,
+        );
+        return;
+      }
+      const changed = r.renamed + r.removed;
+      // 真修完但一条都没动（全是 keep，例如编号本来就连续）：
+      // 报「已改名 0、删除 0」会让人以为按钮没生效，改成 info 并说清扫了多少条
+      if (changed === 0) {
+        if (r.failed > 0) {
+          toast.error(t("settings.registryRepairFailed"), detail);
+          return;
+        }
+        toast.info(
+          t("settings.registryRepairNothingToDo", { scanned: r.scanned, orphans: r.orphans }),
+          detail,
+        );
+        return;
+      }
+      // 备份路径有可能为空（后端失败在备份之前）：那种情况用不带 {path} 的那句，
+      // 否则会渲染成「备份在 」这种悬挂的半句话
+      toast.success(
+        r.backupPath
+          ? t("settings.registryRepairDone", {
+              rename: r.renamed,
+              remove: r.removed,
+              path: r.backupPath,
+            })
+          : t("settings.registryRepairDoneNoBackup", { rename: r.renamed, remove: r.removed }),
+        r.failed > 0 ? t("settings.registryRepairPartial", { count: r.failed }) : detail,
+      );
+      void useFontStore.getState().rescan();
+    } catch (e) {
+      toast.error(t("settings.registryRepairFailed"), String(e));
+    }
+  };
+
+  /**
+   * 「修复」按钮的二次确认。
+   *
+   * 为什么不复用 `DestructiveConfirmDialog`：那个确认框由 store 的
+   * `pendingDestructive` 驱动，且只认「删分组 / 清快照」两种 kind；
+   * 这次要确认的不是容器删除，为它扩一套 kind 会牵动 DEF-1 / DEF-2 的确认链路。
+   * 这里用「第一次点只武装按钮 + toast 说明后果、第二次点才真跑」的做法，
+   * 8 秒内没有第二次点击就自动复位，避免按钮一直停在「确认修复」被顺手误点。
+   */
+  const armRegistryRepair = () => {
+    setRepairArmed(true);
+    toast.info(t("settings.registryRepairConfirmAsk"));
+    if (repairArmTimer.current !== null) window.clearTimeout(repairArmTimer.current);
+    repairArmTimer.current = window.setTimeout(() => {
+      repairArmTimer.current = null;
+      setRepairArmed(false);
+    }, 8000);
+  };
+
+  const onRegistryRepairClick = () => {
+    if (!repairArmed) {
+      armRegistryRepair();
+      return;
+    }
+    if (repairArmTimer.current !== null) window.clearTimeout(repairArmTimer.current);
+    repairArmTimer.current = null;
+    setRepairArmed(false);
+    void runRegistryRepair(false);
   };
 
   const exportData = async () => {
@@ -1945,6 +2057,32 @@ ${t("settings.dedupeRule")}`}
                     onClick={() => void restoreDedupe()}
                   >
                     {t("settings.dedupeRestore")}
+                  </button>
+                </div>
+              </div>
+              <div className="settings-row">
+                <div>
+                  <div className="settings-label">
+                    {t("settings.registryRepair")}
+                    <SettingHint text={t("settings.registryRepairSub")} />
+                  </div>
+                </div>
+                <div className="settings-data-actions">
+                  <button
+                    className="settings-data-btn"
+                    data-hint="hint.registryRepairPreview"
+                    onClick={() => void runRegistryRepair(true)}
+                  >
+                    {t("settings.registryRepairPreview")}
+                  </button>
+                  <button
+                    className="settings-data-btn"
+                    data-hint="hint.registryRepairRun"
+                    onClick={onRegistryRepairClick}
+                  >
+                    {repairArmed
+                      ? t("settings.registryRepairRunArmed")
+                      : t("settings.registryRepairRun")}
                   </button>
                 </div>
               </div>

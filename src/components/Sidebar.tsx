@@ -5,11 +5,11 @@ import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plug
 import { openContextMenu, useContextMenuOpen, type MenuItem } from "../design/primitives/ContextMenu";
 import { spring, springSnappy, springSoft, staggerDelay } from "../design/springs";
 import { INTRO_OFF, useIntro } from "../lib/useIntro";
-import { familiesFor, isSystemFamily, useFontStore, type Nav } from "../state/fontStore";
+import { familiesFor, isSystemFamily, useFontStore, type Family, type Nav } from "../state/fontStore";
 import { faceKey } from "../lib/snapshotKey";
 import { sortContainers } from "../lib/faceContainers";
 import { countKnown, navCountText } from "../lib/seedOverrides";
-import { snapshotToggleAction } from "../lib/menus";
+import { exportFontList, snapshotToggleAction } from "../lib/menus";
 import { BlinkCaretInput } from "../design/primitives/BlinkCaretInput";
 import { DOCK_LEAVE_DELAY, useDockHover } from "../lib/dockHover";
 import { useDockOpen } from "../lib/dockOpen";
@@ -304,6 +304,11 @@ export function Sidebar() {
   const snapshots = useFontStore((s) => s.snapshots);
   // 分组右键：把整组字体一键收进同名新快照（2026-11-04）
   const createSnapshotFromCollection = useFontStore((s) => s.createSnapshotFromCollection);
+  // 分组右键的「切换 / 合并」必须和分组操作条走同一条链路（同一个确认 / 批次逻辑），
+  // 所以这里取的就是 store 上那一个 `applyCollection`，不另写一份实现（2026-11-30）。
+  const applyCollection = useFontStore((s) => s.applyCollection);
+  /** 跑批期间禁用菜单里的切换 / 合并：两套批次会抢同一个进度条和取消标志 */
+  const applying = useFontStore((s) => s.applyBusy);
   const deleteSnapshot = useFontStore((s) => s.deleteSnapshot);
   const renameSnapshot = useFontStore((s) => s.renameSnapshot);
   const applySnapshot = useFontStore((s) => s.applySnapshot);
@@ -443,12 +448,33 @@ export function Sidebar() {
   const snapshotByName = new Map(snapshots.map((sn) => [sn.name, sn] as const));
 
   /**
+   * 分组里「算成员」的字族（导出字体清单用）：
+   * 口径必须与分组视图的过滤、`CollectionBar` 的 members 完全一致 ——
+   * 整族成员（`collections[分组]`）+ 字重级成员所在的字族（`collectionFaces[分组]`）。
+   * 只认前者会出现「界面上有 12 张卡、清单里只有 9 个」。
+   */
+  const collectionFamilies = (name: string): Family[] => {
+    const whole = new Set(collections[name] ?? []);
+    const keys = new Set(collectionFaces[name] ?? []);
+    if (whole.size === 0 && keys.size === 0) return [];
+    return [...familiesFor(fonts, tags).values()].filter(
+      (f) => whole.has(f.name) || f.faces.some((fc) => keys.has(faceKey(fc))),
+    );
+  };
+
+  /**
    * 分组右键菜单。从旧的 NavRow 调用点搬出来 —— 分组改由停靠面板自己画行之后，
    * 行仍然是「分组」这一个东西，菜单项必须一字不差地照旧。
    *
-   * 分组**不提供**「只导出字体清单（元数据）」：分组是「一批字体」的集合，
-   * 单独把它们的元数据导成一份表会和「导出快照」形成两条互不认识的导出线
-   * （用户 2026-11-16 明确要求：分组只允许通过快照导出数据）。
+   * 2026-11-30：菜单与分组操作条对齐（用户要求「这里有些没有加入到对应右键菜单的
+   * 要加入到右键菜单里面去」）。操作条上能做的事，右键菜单里也要能找到 ——
+   * 补上「切换到此分组 / 合并到当前启用 / 导出字体清单（元数据）…」。
+   *
+   * 历史上（2026-11-16）曾经**不给**分组做「只导出字体清单」，理由是那会和
+   * 「导出快照」形成两条互不认识的导出线；但分组操作条后来已经加了导出按钮
+   * （`CollectionBar` 的 `exportFontList`），菜单里缺席反而让同一个动作在两条
+   * 入口上一个有一个没有。以操作条为准对齐，两边调的是同一个 `exportFontList`
+   * 与同一个 `applyCollection`。
    */
   const collectionMenu = (e: React.MouseEvent, name: string) => {
     const members = collections[name] ?? [];
@@ -468,6 +494,18 @@ export function Sidebar() {
       { label: translate("menu.rename"), action: () => setRenaming(name) },
       { kind: "separator" },
       {
+        // 与分组操作条的「切换到此分组」同一个动作、同一条应用链路
+        label: translate("coll.applySwitch"),
+        disabled: applying,
+        action: () => void applyCollection(name, "switch"),
+      },
+      {
+        label: translate("snap.applyMerge"),
+        disabled: applying,
+        action: () => void applyCollection(name, "merge"),
+      },
+      { kind: "separator" },
+      {
         label: translate("menu.snapshotFromCollection"),
         action: () => void createSnapshotFromCollection(name),
       },
@@ -484,6 +522,10 @@ export function Sidebar() {
                   action: () => {},
                 } satisfies MenuItem,
               ],
+      },
+      {
+        label: translate("menu.exportFontList"),
+        action: () => void exportFontList(collectionFamilies(name), name),
       },
       { kind: "separator" },
       {

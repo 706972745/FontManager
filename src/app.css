@@ -9105,9 +9105,20 @@ body.ui-fade-out .app-frame {
 }
 
 /* ─── 分组与快照条（R4 §4.7） ──────────────────────────────────────── */
-/* h=44、左侧 2px 蓝锚点、条底 1px 发丝线 */
+/* 左侧 2px 蓝锚点、条底 1px 发丝线；单行时观感仍是 44px 高
+ *
+ * 2026-11-30：原来是固定 `height: 44px`，配上上面那条基础规则的 `flex-wrap: wrap`，
+ * 窗口一窄、按钮换到第二行时第二行就跑到 44px 的外面去 —— 条自己不长高，
+ * 溢出的那行按钮压住下面的字体列表（用户截图「这里按钮换行有问题」）。
+ * 改成 `min-height` 后条随行数长高：单行 44px（观感与之前完全一致），
+ * 两行时自动变成「两行 + 行距」的高度，不再有内容溢出到条外。
+ * `row-gap` 给换行后的两行之间留 6px（`gap: 8px` 只管同行的列间距，
+ * 换行后行的间距归 `row-gap`）；`align-content: center` 让多行内容
+ * 在条内垂直居中，同时单行时的垂直居中仍由基础规则的 `align-items: center` 保证。 */
 .snapshot-bar {
-  height: 44px;
+  min-height: 44px;
+  row-gap: 6px;
+  align-content: center;
   border-bottom: 1px solid var(--ui-line);
   background: none;
 }
