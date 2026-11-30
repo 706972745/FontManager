@@ -2,6 +2,28 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · MCP 第二轮实测收尾 + MCP 层加固（10/10 工具覆盖）
+
+**做了什么**
+
+- **补测完 4 个写入工具**（`activate_fonts` / `deactivate_fonts` / `take_snapshot` / `apply_snapshot`）：用可回滚样本 `AmdtSymbols`（库内单字面、未启用）跑「读基线 → 动手 → 验证 → 复原」，全程有注册表与 `activation.log` 双证据。结论写进 `.zfm-mcp-test/REPORT.md` §七。
+- **挖出 3 个新问题**：① `apply_snapshot` 应用「刚建的自身快照」会启用 130 个同名重复副本（101 个落在 `54.library\images\*.info`），往注册表写了 `(2)` 后缀条目 —— 根因是 `snapshot.rs::apply` 按 PostScript 名判「在不在快照里」，同键的所有副本都算在册；② `list_fonts.active` 是「上次扫描的内存快照」，API 启停后不刷新，写入后读回仍是旧值（三个「是否启用」口径互不一致：`active` 字段 / `take_snapshot` 用注册表探针 / `apply` 用 `state.deactivated`）；③ `api.json.dangerous` 只在启动时写，运行中切换开关不更新。
+- **MCP 层加固**（本轮真正落地的修复，`mcp/index.mjs`）：`rate_font` 加 `stars∈0..5` 整数校验 + 字族存在性探询（服务端对 >5 走的是**删评分**）；`fonts_by_license` 改为按 `offset` 翻页拉全量并返回 `truncated`（实测 `unknown` 从「1664 族」变回 **3790 族 / 5391 面**）；`list_fonts` 透传 `offset`、`limit` 上限 200（超限报错而不是静默夹断）、返回 `hasMore`/`nextOffset`；`license` 枚举校验；422 的 text/plain 正文不再被丢弃；新增 `delete_snapshot`（10 → 11 个工具，测试收尾不再被迫绕过 MCP）。校验函数全部 `export`，stdio 循环只在直接执行时启动。
+- **顺手补安全项**：`.zfm-mcp-test/`（含全量字面快照与一份旧令牌样本）加进 `.gitignore`，`state.mjs` 的令牌字面量改成现读 `api.json`。
+- **系统已复原**：注册表 `AMDT` 条目已消失；测试快照已删；`apply` 误启用的 103 个路径按 `activation.log` 全量停用（注册表指向字体库的条目回到 665 条，本次写入的 `(2)` 条目全部消失；现存 27 个 `(2)` 条目经比对不属于本次测试）；评分与收藏均已回到基线。唯一残留：那 103 个路径现在被记进 `deactivated`（894→998 条），语义上是「用户主动停用」而非「从没装过」，UI 表现一致。
+
+**涉及文件**：`mcp/index.mjs`、`mcp/README.md`、`tests/mcpTools.test.ts`（新增）、`.gitignore`、`.zfm-mcp-test/REPORT.md`、`.zfm-mcp-test/writepath.mjs`（新增）、`.zfm-mcp-test/state.mjs`、`STATE.md`、任务卡 `2026-11-30-mcp-hardening`
+
+**自检**：G1 `OK`（8 个语言包全 complete）· G2 `✓ built in 12.81s` · G3 `573/572/0/1`（较 2.8.6 的 554 增加 19 条，单调性 ✓）· G6 `FAIL 0 · WARN 2` · G7 `on` · M1 `通过：5 个改动文件` · M2/M3 `PASS` · M6 `PASS` · M10 `81 AGENTS.md` · M11 `92 条路径引用无失效` · M15 `fast（2 文件/83 行）`。Revert 验证：把 `mcp/index.mjs` 退回 HEAD 版本后 `tests/mcpTools.test.ts` 变红（导入阶段即失败，旧实现没有这些导出）。
+
+**踩到的坑（留给下一次）**
+
+1. **`git diff` 的规模统计会把未跟踪的大 JSON 算进去**：`.zfm-mcp-test/results/*.json` 两份 1.9MB 全量字面快照让 M15 判成 `slow（29 文件/185415 行）`。测试证据目录必须先 `.gitignore` 再判级。
+2. **`state.json` 不能用 PowerShell `ConvertFrom-Json` 读**：文件里含 `\` 转义与 GBK 乱码路径，PS 5.1 直接抛「无法识别的转义序列」，还会把 2MB 内容全喷到终端。用 `node -e` 读。
+3. **字面唯一键是 `id`（`path#faceIndex`），不是 `path`**：`.ttc` 多字面共用一个路径，按 `path` 去重会把 6895 个面折成 6772 个，比对结论直接失真（本轮踩过）。
+4. **`pnpm` 的 shim 仍硬编码 node `22.22.2-6`**（本机只有 `22.23.4-6`），`source env.sh && pnpm test` 直接崩。绕法：`node C:/Users/87557/.workbuddy/binaries/node/versions/22.23.4-6/node_modules/corepack/dist/pnpm.js <script>`。
+5. **`rate_font {stars:0}` 只清评分不撤收藏**，而打分时会自动加收藏 ⇒ 本轮测试在 `favorites` 里留下一条，靠 `PUT /curation/favorite {favorite:false}` 手工撤掉。已在 README「已知限制」写明。
+
 ## 2026-11-28 · 返修 R6（QA 第二轮）+ 面板 1.4.7 发布前最终构建
 
 **做了什么**

@@ -1,55 +1,54 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-28 21:49（2.8.6 已发版，公开仓 release 流水线 success）
+> 最后更新：2026-11-30 10:20（MCP 第二轮实测 + MCP 层加固；服务端 P0 待另开 slow 卡）
 
 ## 目标（本次会话）
 
-用户反馈「速览展开/收起动画一卡一卡，过程越快越好」→ 定性为「每帧改窗口尺寸」而非曲线问题 → 改成裁切框动画（方案 A）+ 修掉展开「闪一下」→ 发版 2.8.6 到公开仓。
-任务卡：`2026-11-28-quickbar-anim-easing.md`（fast）、`2026-11-28-quickbar-expand-start.md`（fast）、`2026-11-28-quickbar-dock-clip-anim.md`（fast，含 §8 闪烁修复）、`2026-11-28-release-2-8-4/5/6.md`（4/5 为 slow，6 为 fast）。
+用户给的是 `.zfm-mcp-test/REPORT.md`（11-30 上午的 MCP 实测）：「继续未完成的工作，按你推荐的修复；**先测试完成再修复**」。两步都做完了：
+① 补测剩下 4 个写入工具（10/10 工具全覆盖）→ ② 修 MCP 层暴露的 P1/P2。
+任务卡：`2026-11-30-mcp-hardening.md`（fast）。
 
 ## 现状（一句话）
 
-三轮修复全部发版，**最新 = v2.8.6**（公开仓 release 已发布、5 个资产可下载），两仓 tag 各指自己那侧，全门禁绿。
+MCP 服务已加固到 11 个工具并全量实测；**服务端有两个 P0/P1 未修**（`apply_snapshot` 误启用重复副本、`list_fonts.active` 写入后不刷新），都落在承重墙或 Rust 侧，需另开 slow 卡。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 曲线换 `cubic-bezier(0.4,0,0.2,1)` | ✅ 2.8.4 | `lib/quickbarAnim.ts` 的 `standardEase`；与 `--ease-std` 逐位对账单测 |
-| 时长 200 → 280ms | ✅ 2.8.4（后续被 2.8.6 的 180ms 取代） | `QUICKBAR_ANIM_MS`（hook 与单测共用同一份） |
-| 起步跳一截（起表时刻） | ✅ 2.8.5 | 首个 rAF 时间戳起表，首帧进度恒为 0 |
-| **动画期间窗口尺寸不动** | ✅ 2.8.6 | `animateHeight` 逐帧只写 `.qb-frame` 高度；展开前一次 `setSize` 到位、收起末帧后才缩 |
-| **时长 325 → 180ms** | ✅ 2.8.6 | `QUICKBAR_ANIM_MS = 180`；165Hz 下约 30 帧 |
-| **展开起点 0px** | ✅ 2.8.6 | `fromH = 0`；收起节奏不变（满高 → 34px → 1s → 细线） |
-| **展开「闪一下」** | ✅ 2.8.6 | `QuickBar.frameStyle` 不再持有 `.qb-frame` 的 height；`app.css:6469` 注释写明「不要再加回来」 |
-| G1/G2/G3 | ✅ 2.8.6 复跑 | `OK` / `✓ built in 6.61s` / `tests 554 / pass 553 / fail 0 / skipped 1` |
-| G4/G5 | ✅ 2.8.6 复跑 | `Finished 16.31s` / `338 passed; 0 failed; 16 ignored` |
+| 10/10 工具实测 | ✅ | `REPORT.md` §二/§七；`results/writepath.json` |
+| `rate_font` 越界拦截 + 字族存在性 | ✅ | `stars=6` 实测报错、不存在的族实测报错；`tests/mcpTools.test.ts` |
+| `fonts_by_license` 翻页拉全量 | ✅ | `unknown` → 3790 族 / 5391 面 / 3 页 / `truncated:false`（改前只 1664 族） |
+| `list_fonts` offset + limit≤200 | ✅ | `offset=2000` 返回 3 条 + `hasMore:true`；`limit=500` 报错 |
+| 422 正文透传 | ✅ | 单测断言错误文案含服务端原话 |
+| `delete_snapshot` | ✅ | 工具数 10 → 11 |
+| README 对齐实现 | ✅ | 工具表 11 行 + 分页约定 + 3 条已知限制 |
+| 令牌字面量清理 | ✅ | `.zfm-mcp-test/` 已进 `.gitignore`；`state.mjs` 现读 api.json |
+| G1/G2/G3 | ✅ | `OK` / `✓ built in 12.81s` / `573/572/0/1`（+19） |
 | G6/G7 | ✅ | `FAIL 0 · WARN 2` / `on` |
-| M1/M2-M3/M6 | ✅ | `通过：4 个改动文件` / `PASS` / `PASS` |
-| M10/M11 | ✅ | `AGENTS.md` 81 行 / 92 条路径引用无失效 |
-| M15 / spec | ✅ | 发版卡 `fast（4 文件/94 行）`；`release-2-8-6` spec 9/9 通过 |
-| 两仓推送 / tag / release | ✅ | origin/main `7f11c0a` · private/main `79ec401` · run 46149929400 success |
+| M1/M2-M3/M6/M10/M11/M15 | ✅ | `通过：5 个改动文件` / `PASS` / `PASS` / 81 行 / 92 条无失效 / `fast（2 文件/83 行）` |
+| 系统复原 | ✅ | 注册表无 `AMDT`；快照回 `fthth/852`；收藏与评分回基线；103 个误启用路径已全停用 |
 
 ## 已做决策
 
-1. **曲线与时长必须成对改**（2.8.4 结论，仍有效）：只换曲线时内容轨 264 → 276（更差）。
-2. **LEAD 用真·相位延迟**（2.8.4）；2.8.6 改成单轨后 LEAD 已不参与动画，相关常量保留。
-3. **常量搬进 `lib/quickbarAnim.ts`**：hook 与单测吃同一份，帧位移护栏才咬得住（QA 变异测试逼出来的）。
-4. **病根不在曲线、在每帧代价**（2.8.6）：速览与主界面是同一个窗口同一个 WebView，每帧 `setSize` 必然让 WebView2 重建呈现目标 + 整页重新合成；165Hz 每帧预算 6.1ms。改成「窗口不动、只动裁切框」后每帧 0 次 IPC。
-5. **React 不持有 `.qb-frame` 的 height**（2.8.6）：否则 `setBar(null)` 那次提交会把它清空，外壳回落满高 → 「闪一下」。
-6. **公开仓只带白名单文件**：本地 `main` 的 workshop 方案 B 尚未公开，不整包 merge。
+1. **修复分层**：MCP 层的校验/分页/文档本轮做掉（纯 Node，不碰承重墙）；服务端 4 条（`snapshot.rs` 的 apply 去重、`list_fonts.active` 回写、`api.json.dangerous` 重写、`rate_font` 服务端校验）留 slow 卡 —— 落点是 `api.rs`（LB-05）/`fonts.rs`（LB-09），按红线 1 需三问 + 人签。
+2. **MCP 严格校验是故意的**：服务端对参数宽容（`stars=6` 删评分、`license=abc` 返回空集合）会把 Agent 教成说错话，宁可在唯一入口处报错。
+3. **`limit` 上限 200 而不是静默夹断**：报错文案直接教怎么用 `offset` 翻页。
+4. **测试产物不进库**：`.zfm-mcp-test/` 含全量字面快照与一份旧令牌，永久 `.gitignore`。
 
 ## 下一步（交接）
 
-1. 真机复测可下 release 的 `FontManager_2.8.6_x64-setup.exe`；本机已装的是同码本地构建。
-2. 卡 §9 记的 4 条后续（均未做，需另开卡）：`bar` state 已成死输出（10 处 `setBar`、每周期白触发 1~2 次虚拟列表重渲染）；「减少动效」下 `morph` 恒 null 导致进速览无 React 钉高；「不要给 bar 写行内 height」没有机械护栏；`HINT_HOLD_MS=1000` 属产品参数（用户要求保持）。
-3. 另开卡：`toolchain/env/bin/pnpm` shim 硬编码 node `22.22.2-6`（本机 `22.23.4-6`）→ `source env.sh && pnpm test` 失效，绕法用 corepack 路径。
+1. **开 slow 卡修 N2（P0）**：`services/snapshot.rs::apply` 的 `in_snap` 判定要「同键只要有一个面已启用就跳过其余副本」，否则应用快照会持续污染注册表。影响 GUI 的「应用快照」，需回归。
+2. **开 slow 卡修 N1（P1）**：`set_paths_active` 之后回写 `services::fonts` 的快照（或让 `list_fonts` 现读 `state`/注册表），否则 API 写入永远读不回来。
+3. N3（`api.json.dangerous` 滞后）可与 N1 同卡（同文件 `api.rs`）。
+4. `rate_font {stars:0}` 不撤收藏，且没有「取消收藏」工具 —— 要么加工具，要么服务端改语义。
+5. 中文本地化名检索（`q=微软雅黑` 命中 0）属服务端搜索索引，未修。
 
 ## 约束
 
-- 不碰 LB-01~LB-10；不动 `tokens.css` / `springs.ts`（曲线副本放 lib 并单测对账）
-- 不删任何守卫与兜底；本轮不动 Rust（`morph_window` 未被使用，仍保留）
-- 公开仓禁止 `AGENTS.md` / `docs/agents/` / `scripts/` / `.spec/` / `STATE.md`；公开 tag 不得指向含治理文件的提交
+- 本轮**未动** `src-tauri/`，因此 G4/G5 未跑（也没有 Rust 改动可跑）。
+- 不碰 LB-01~LB-10；`.zfm-mcp-test/` 里的 `results/` 是只读证据。
+- MCP 服务保持零依赖（只有 `node:` 内置模块）。
 
 ## 上下文健康度
 
-三轮修复 + 三次发版全部闭环；遗留 4 条可选改进已在上面列明，均不影响当前发布态。
+测试与修复两段闭环，报告/卡/日志三处口径一致。下一段开工前先读本文件第「下一步」1、2 条，别把两件事合成一张卡（一个碰 LB-05、一个碰 LB-09，三问记录要分开写）。
