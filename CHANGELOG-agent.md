@@ -2,6 +2,18 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · 修 N1 + N3：启停后读路径立刻读到真值（slow 卡，LB-09 + LB-05）
+
+**做了什么**
+
+- **N1 根因**：`services/fonts.rs` 的快照只在扫描结束时 `publish()`（全仓仅 `lib.rs:305`、`api.rs:1246` 两处），`active` 也只在扫描时由 `scan.rs:553` 算一次；写路径 `set_paths_active` 改的是注册表与 `state.json`，**从不回写快照** ⇒ API 写入后 `GET /fonts` 一直返回扫描时刻的旧值。界面看不出来是因为前端自己本地更新了，不依赖回读。
+- **N1 修法**：新增私有 `refresh_active(store, paths)`，用 `keys.path`（publish 时已归一化）定位命中下标，只对命中的字面调 `activation::is_active` 探针并回写。真值取自探针而非入参 ⇒ 批量里失败的不会被乐观置位；空快照时下标为空 ⇒ 不会把「没扫描完」当成「全部停用」。`set_paths_active` 在 `drop(state)` 之后、`batch_error` 之前调用（部分失败也校正成功的那部分），一处覆盖 `activate` / `deactivate` / `apply_snapshot`。
+- **N3 根因**：`write_api_json` 全仓唯一调用点在 `start_server`；`apply_prefs` 的 `need_restart` 只看端口 / 令牌 / enabled / want_port，`apiDangerous` 不在其中 ⇒ 单改开关不重启，`api.json.dangerous` 停在启动时的值。
+- **N3 修法**：新增 `upsert_api_json_dangerous(path, dangerous)`，就地把这一个键改成当前值；**不重写整份文件**，`startedAt` / `pid` / `port` / `token` / `base` 一个不动（客户端靠 `pid + startedAt` 认「同一实例」，重写会把切开关误判成重启）。文件不存在 = 没在监听 → 不算错；非法 JSON / 写失败 → `diag` 留痕且原文件不变。
+- **测试**：`services::fonts` 新增 2 条（只刷命中路径 / 空快照 no-op，手搓 `Snapshot` 不碰全局缓存，避免与 `publish` 型测试并行打架）；`api` 新增 1 条（`dangerous` 改写后身份字段逐字段不变 + 幂等 + 缺文件 + 非法 JSON 四态）。G5 345 → **348 passed**。
+
+**涉及文件**：`src-tauri/src/services/fonts.rs`、`src-tauri/src/api.rs`、`.spec/fonts-active-refresh/spec.md`、`docs/agents/cards/2026-11-30-fonts-active-refresh.md`、`CHANGELOG-agent.md`、`STATE.md`
+
 ## 2026-11-30 · 修 P0：`apply_snapshot` 不再给同名重复副本多启一份
 
 **做了什么**

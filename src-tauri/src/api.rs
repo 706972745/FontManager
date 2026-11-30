@@ -282,6 +282,12 @@ pub fn apply_prefs() {
     // 令牌表：主令牌全权（显式 drop 掉 guard：它借的是 hub，别让它活过函数尾）
     let registered = hub.tokens.lock().map(|mut t| t.insert(token, Scope::full("app")));
     drop(registered);
+
+    // 开关切换不触发重启（上面的 `need_restart` 只看端口 / 令牌 / enabled），
+    // 所以危险操作标志得在这里补写进 api.json，否则文件一直停在启动时的值（N3）。
+    if enabled && current_port() != 0 {
+        sync_api_json_dangerous(dangerous);
+    }
 }
 
 /// 当前实际监听端口；没在跑就是 0
@@ -374,6 +380,36 @@ fn write_api_json(port: u16, token: &str, dangerous: bool) {
     let _ = std::fs::create_dir_all(store::data_root());
     if let Ok(text) = serde_json::to_string_pretty(&doc) {
         let _ = std::fs::write(api_json_path(), text);
+    }
+}
+
+/// 只改 `dangerous` 一个字段，返回是否真的改写（幂等）。
+///
+/// `startedAt` 的语义是「这个进程开始监听的时间」，切换开关**不是**重启，
+/// 不能把它刷成现在 —— 客户端靠 `pid` + `startedAt` 判断是不是同一个实例。
+/// 所以这里不走 [`write_api_json`]（它会重写整份文件），而是就地补一个键。
+fn upsert_api_json_dangerous(path: &std::path::Path, dangerous: bool) -> Result<bool, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        // 没在监听时 `stop()` 会把文件删掉：不存在 = 无事可做，不是错误
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("读 {} 失败：{e}", path.display())),
+    };
+    let mut doc: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{} 不是合法 JSON：{e}", path.display()))?;
+    if doc.get("dangerous").and_then(Value::as_bool) == Some(dangerous) {
+        return Ok(false);
+    }
+    doc["dangerous"] = Value::Bool(dangerous);
+    let out = serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?;
+    std::fs::write(path, out).map_err(|e| format!("写 {} 失败：{e}", path.display()))?;
+    Ok(true)
+}
+
+fn sync_api_json_dangerous(dangerous: bool) {
+    if let Err(e) = upsert_api_json_dangerous(&api_json_path(), dangerous) {
+        // 不让「同步一个字段」失败把设置页整个打断，但也不许静默：留痕给排障
+        crate::diag::log(&format!("[api] api.json 的 dangerous 未同步：{e}"));
     }
 }
 
@@ -3949,5 +3985,63 @@ mod tests {
             v.get("routeCount").and_then(|x| x.as_u64()),
             Some(ROUTE_DOCS.len() as u64)
         );
+    }
+}
+
+#[cfg(test)]
+mod api_json_sync_tests {
+    use super::*;
+
+    /// 清掉上次跑剩的临时目录（不存在不算错，存在却删不掉要报出来）
+    fn clean_dir(dir: &std::path::Path) {
+        if dir.exists() {
+            std::fs::remove_dir_all(dir).expect("清理临时目录失败");
+        }
+    }
+
+    /// N3：切换危险操作开关后只改 `dangerous` 一键，身份字段一个都不许动
+    #[test]
+    fn api_json_dangerous_upsert_keeps_identity_fields() {
+        let dir = std::env::temp_dir().join(format!("zfm-api-json-{}", std::process::id()));
+        clean_dir(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("api.json");
+        let original = r#"{
+  "port": 51482,
+  "token": "abc123",
+  "base": "http://127.0.0.1:51482/api/v1",
+  "version": "2.8.6",
+  "dangerous": true,
+  "startedAt": 1764500000000,
+  "pid": 4242
+}"#;
+        std::fs::write(&path, original).unwrap();
+
+        assert!(
+            upsert_api_json_dangerous(&path, false).unwrap(),
+            "值不同时必须真的改写"
+        );
+        let after: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(after["dangerous"], Value::Bool(false));
+        // 身份字段：客户端靠 pid + startedAt 判断是不是同一个实例，动了就把重启认错
+        assert_eq!(after["startedAt"], json!(1764500000000u64));
+        assert_eq!(after["pid"], json!(4242));
+        assert_eq!(after["port"], json!(51482));
+        assert_eq!(after["token"], json!("abc123"));
+        assert_eq!(after["base"], json!("http://127.0.0.1:51482/api/v1"));
+
+        // 幂等：同值不重写文件
+        assert!(!upsert_api_json_dangerous(&path, false).unwrap());
+
+        // 文件不存在（没在监听）不是错误
+        assert!(!upsert_api_json_dangerous(&dir.join("nope.json"), true).unwrap());
+
+        // 非法 JSON 必须报错（不许吞），且原文件保持不变
+        std::fs::write(&path, b"{not json").unwrap();
+        assert!(upsert_api_json_dangerous(&path, true).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not json");
+
+        clean_dir(&dir);
     }
 }

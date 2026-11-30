@@ -191,11 +191,67 @@ pub fn set_paths_active(store: &Store, paths: &[String], active: bool) -> Result
     let failed = activation::sync_batch(&mut state, paths, active, true);
     store::save(&state)?;
     drop(state);
+    // 写路径回写：读路径只读快照，而 `active` 是扫描时算的 —— 不在这里校正，
+    // 启停成功后立刻查询读到的还是旧值（2026-11-30 实测：activate 成功、注册表已写入，
+    // list_fonts 仍报 active:false）。放在 batch_error 之前：部分失败也要校正成功的那部分。
+    let _changed = refresh_active(store, paths);
     activation::batch_error(&failed, paths.len())?;
     Ok(ActivateReport {
         faces: paths.len() - skipped,
         skipped_system: skipped,
     })
+}
+
+/// 把内存快照里这些路径的 `active` 校正成真值，返回真正变化的面数。
+///
+/// 真值取自 [`activation::is_active`] 探针而不是入参：批量里失败的那些不会被显示成已生效
+/// （乐观置位比「停在旧值」更危险 —— 那会把陈旧升级成错误）。
+///
+/// 只对命中下标的字面做探针，不整表刷；也**不要**把这个开销搬进 [`query`]（LB-09 不变量：
+/// 5 千字面 × 每秒轮询 = 卡顿，2026-11-10 审查教训）。
+fn refresh_active(store: &Store, paths: &[String]) -> usize {
+    if paths.is_empty() {
+        return 0;
+    }
+    let want: HashSet<String> = paths.iter().map(|p| norm(p)).collect();
+    // 锁序 store.0 → cache()，与 `snapshot::apply` 一致（它持 state 锁读 `snapshot_faces()`），
+    // 不引入反向持锁。
+    let Ok(state) = store.0.lock() else {
+        return 0;
+    };
+    let probe = activation::probe();
+    let Ok(mut snap) = cache().lock() else {
+        return 0;
+    };
+    let hits = affected_indices(&want, &snap.keys);
+    apply_active_flags(&mut snap, &hits, |f| activation::is_active(&probe, &state, f))
+}
+
+/// 命中下标：`keys.path` 是 `publish()` 时算好的归一化路径，直接比就够，
+/// 不必对每个面再跑一次 `to_lowercase()`。
+fn affected_indices(want: &HashSet<String>, keys: &[Keys]) -> Vec<usize> {
+    keys.iter()
+        .enumerate()
+        .filter(|(_, k)| want.contains(&k.path))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// 只对命中下标做判定并回写，返回真正变化的面数（空快照 = 空操作）。
+fn apply_active_flags(
+    snap: &mut Snapshot,
+    hits: &[usize],
+    truth: impl Fn(&FontFace) -> bool,
+) -> usize {
+    let mut changed = 0;
+    for &i in hits {
+        let now = truth(&snap.faces[i]);
+        if snap.faces[i].active != now {
+            snap.faces[i].active = now;
+            changed += 1;
+        }
+    }
+    changed
 }
 
 /// 按字族批量启用 / 停用。找不到这个字族时给的是人话错误。
@@ -329,5 +385,57 @@ mod tests {
         assert_eq!(query(Some("思源"), None, None, 0).len(), 1);
         assert_eq!(query(None, None, Some(2), 0).len(), 2);
         assert_eq!(query(None, None, Some(2), 2).len(), 1);
+    }
+
+    /// 手搓快照：不碰全局 `cache()`，避免与上面的 publish 型测试并行打架
+    fn snapshot_of(faces: Vec<FontFace>) -> Snapshot {
+        let keys: Vec<Keys> = faces
+            .iter()
+            .map(|f| Keys {
+                family: norm(&f.family),
+                style: norm(&f.style),
+                path: norm(&f.path),
+                postscript: f.postscript_name.as_deref().map(norm),
+            })
+            .collect();
+        let mut families: Vec<String> = faces.iter().map(|f| f.family.clone()).collect();
+        families.sort();
+        families.dedup();
+        Snapshot {
+            faces,
+            keys,
+            families,
+        }
+    }
+
+    fn wanted(paths: &[&str]) -> HashSet<String> {
+        paths.iter().map(|p| norm(p)).collect()
+    }
+
+    /// 回写只碰被请求的路径（不整表刷 6000 个面），且路径按归一化比
+    #[test]
+    fn refresh_active_only_touches_requested_paths() {
+        let mut snap = snapshot_of(vec![
+            face("A", "Regular", Some("A-R"), "/lib/a.ttf"),
+            face("B", "Regular", Some("B-R"), "/lib/b.ttf"),
+            face("C", "Regular", Some("C-R"), "/lib/c.ttf"),
+        ]);
+        let hits = affected_indices(&wanted(&["/lib/B.TTF"]), &snap.keys);
+        assert_eq!(hits, vec![1], "只有 b 命中，大小写不敏感");
+
+        assert_eq!(apply_active_flags(&mut snap, &hits, |_| true), 1);
+        assert!(!snap.faces[0].active, "未请求的 a 不能被改");
+        assert!(snap.faces[1].active);
+        assert!(!snap.faces[2].active, "未请求的 c 不能被改");
+    }
+
+    /// 空快照（还没扫描完）→ 空操作：不能把「没有面」当成「全部停用」
+    #[test]
+    fn refresh_active_on_empty_snapshot_is_noop() {
+        let mut snap = snapshot_of(vec![]);
+        let hits = affected_indices(&wanted(&["/lib/a.ttf"]), &snap.keys);
+        assert!(hits.is_empty());
+        assert_eq!(apply_active_flags(&mut snap, &hits, |_| false), 0);
+        assert!(snap.faces.is_empty());
     }
 }
