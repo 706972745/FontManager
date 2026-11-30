@@ -16,6 +16,98 @@ FontManager 的插件是**进程外程序**：主程序绝不把插件代码加�
 回退到 `%APPDATA%\FontManager\plugins`；**老用户原位置有插件就继续用原位置**，不搬家。
 不确定在哪？设置 → 插件 →「打开插件目录」会直接打开当前生效的那个目录。
 
+## 让 AI 帮你写插件（最快的上手路）
+
+**不需要读主程序的源码**。把下面三样丢给任意 AI（Claude / GPT / DeepSeek / 本机的都行），再说清你要什么功能，它就能产出一个能直接上传的插件目录：
+
+| 给它什么 | 为什么 |
+|---|---|
+| **本文件** <https://github.com/706972745/FontManager/blob/main/docs/PLUGINS.md> | 开发规范：`plugin.json` 字段、stdio 协议、本地 API 与权限、设置面板、日志 |
+| <https://github.com/706972745/Manager-Workshop> | 上架规则：ID 格式、目录名、`files` 登记、体积、随包文件、校验后自动合并 |
+| <https://github.com/706972745/Manager-Plugin> | 官方插件源码，照结构抄最快（`FM-FONT-SPEC/main.py` 是带设置面板的完整例子） |
+
+### 可直接复制的提示词
+
+```
+按 https://github.com/706972745/FontManager/blob/main/docs/PLUGINS.md 的规范，
+写一个 FontManager 插件，功能是：<在这里写你的需求>。
+
+约束：
+1. 用 Python，只依赖标准库；入口 main.py，解释器声明 "python"
+2. 插件 ID 用 FM-<两段字母数字>（如 FM-MY-TOOL），目录名 FM-MY-TOOL__<我的 GitHub 登录名>
+3. plugin.json 写全 id / name / version / apiLevel / entry / interpreter /
+   brief / detail / permissions / hooks / menus
+4. 权限只从 PLUGINS.md 的权限表里挑，按最小够用原则；不要用 "*"
+5. stdout 只写 JSON 行（{"type":"log"} / toast / progress / open-url），
+   调试输出一律走 stderr，绝对不要裸 print
+6. 最后输出一份 files 清单（相对路径），我要直接放到插件目录里试
+```
+
+### 它最常踩的五个坑（写进提示词更稳）
+
+1. **入口后缀**：只有 `.py` / `.js` / `.mjs` / `.cjs` / `.exe`。写 `.ts`、`.sh`、`.bat` 当入口，主程序起不来。
+2. **ID 与目录名**：ID 必须是 `FM-XXX-XXX`（大写 FM + 两段字母数字，≤ 40）；放进去的目录名必须是 `<id>__<你的 GitHub 登录名>`，否则上传时归属校验过不了。
+3. **`files` 要逐条登记**：包里每个文件都得出现在 `plugin.json` 的 `files` 里（上传面板会自动列，手工改包最容易漏）；漏一个、或者目录里藏一个没登记的，直接拒。
+4. **权限名不能自造**：`read:fonts` / `write:curation` / `export` … 只有权限表里那些；写了表外的名字，运行时被静默丢掉，插件报 403 还找不到原因。
+5. **stdout 就是协议**：一行一个 JSON。裸 `print("debug")` 会让主程序解析失败 —— 调试信息写 `sys.stderr`，或发 `{"type":"log","message":"…"}`。
+
+### 最小可运行示例（复制即跑）
+
+`FM-DEMO-HELLO/plugin.json`：
+
+```json
+{
+  "id": "FM-DEMO-HELLO",
+  "name": "示例：打个招呼",
+  "version": "1.0.0",
+  "apiLevel": 1,
+  "entry": "main.py",
+  "interpreter": "python",
+  "brief": "右键任意字族，弹一条提示",
+  "detail": "最小示例：读 init、接 context-menu、往 stdout 发一条 toast。没有任何权限。",
+  "permissions": [],
+  "hooks": ["init", "context-menu"],
+  "menus": [{ "title": "打个招呼", "on": "family" }]
+}
+```
+
+`FM-DEMO-HELLO/main.py`：
+
+```python
+import json
+import sys
+
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    for line in sys.stdin:            # 主程序按行写 JSON，一直读到进程结束
+        line = line.strip()
+        if not line:
+            continue
+        msg = json.loads(line)
+        kind = msg.get("type")
+        if kind == "init":            # 握手：apiBase / apiToken 都在这条里
+            send({"type": "log", "message": "hello 插件已就绪"})
+        elif kind == "invoke":
+            payload = msg.get("payload") or {}
+            family = payload.get("family")
+            if family:                # 字族右键才有 family
+                send({"type": "toast", "message": f"你点的是：{family}"})
+
+
+if __name__ == "__main__":
+    main()
+```
+
+放到 `<软件安装目录>\plugins\FM-DEMO-HELLO\`（设置 → 插件 →「打开插件目录」能直接打开那个位置），
+打开开关，然后在任意字族上右键 →「插件 › 打个招呼」。
+
+上传时面板会自动补 `author` 和 `files`，`brief` / `detail` 上面已经写进清单了，再选这个文件夹就能提交。
+
 ## plugin.json 完整示例
 
 ```json
