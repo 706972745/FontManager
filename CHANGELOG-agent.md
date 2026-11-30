@@ -2,6 +2,16 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · 插件中心文案与上传文档对齐现状（面板 1.4.9）
+
+**来源**：用户截图指出上传弹窗仍写「不收脚本宿主（bat/cmd/ps1/sh/vbs）」，要求插件中心提示与上传文档一并更新。
+
+**改了什么**：面板 9 语言 101 条文案 —— `uploadRule1`（入口五后缀 + 随包只拒 6 类）、`uploadRule4`（自动校验只查规则、**不审计代码**）、`banner` / `tour1Body` / `uploadIntro` / `uploadDone` / `uploadSubsHint` / `uploadSuccessInline` / `uploadSuccessBody` / `uploadPendingMerge`（去掉「AI 审核」「等维护者合并」）、`fEntryTip`（补 `.mjs/.cjs/.exe`）、zh `uploadErrExt`。README 中英各 4 处（审核口径、步骤③④、提交后提示）对齐现状（③ 的 `ID 2–40` / 名称 15 / 后缀白名单全是老口径，已改）；`docs/PLUGINS.md` 的「人工审核」改为「files 登记 + 归属校验、不审计代码」；registry `README.md` 的上传链路从「等维护者合并」改为「校验通过自动合并」，并写明无代码审计的边界。
+
+**证据**：`check-panel-i18n` 178 键 9 份齐；残留关键词 grep = 0；G1 OK、G2 ✓13.04s、G3 662/661/0/1、G4 19.40s、G5 361/0/16、G6 FAIL0/WARN2、G7 on、M1 4 文件、M2/M3 PASS、M6 PASS、M10 81、M11 92/0。面板 1.4.9 = 177,241 B / sha256 `d2289155…`，release 资产 digest 一致，客户端 meta 已返回 1.4.9；registry `1a2cc15`（含 `93b24cf` 文档）。
+
+**涉及文件**：`src/workshop/i18n.ts`、`README.md`、`docs/PLUGINS.md`、`docs/agents/cards/2026-11-30-workshop-copy-refresh.md`、`CHANGELOG-agent.md`、`STATE.md`；跨仓 `Manager-Workshop/README.md`、`panel-fm-meta.json`。
+
 ## 2026-11-30 · 插件中心放开随包文件类型（任何语言写的插件都能上传）
 
 **用户指令**：插件中心的上传与软件插件系统都允许非 exe/dll 文件；插件 ID 仍必须是 `FM-XXX-XXX`；支持的后缀、语言、命名要写进公开仓说明文档。随包文件策略由用户选定「黑名单：几乎全放开」。
