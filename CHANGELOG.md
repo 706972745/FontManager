@@ -4,6 +4,32 @@ All notable changes to FontManager are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [未发布]
+
+> MCP 服务器脚本（`mcp/index.mjs`，1.3.0 → 1.4.0）。它**不随安装包分发**，也不进 `v2.8.7` tag ——
+> 用 MCP 的话取仓库里的这份文件即可；安装包本身仍是 2.8.7。
+
+### 修复（MCP）
+
+- **`uninstall_plugin` 的确认闸门曾接受字符串**：`confirm` 复用了「宽容布尔」解析器，于是
+  `confirm:"true"` / `"yes"` / `1` 都被当成「用户点头」并**真的删掉插件目录** —— 这是整套 MCP 里
+  唯一不可撤销的 `rm -rf`，与工具描述「必须显式传 `confirm:true`」直接矛盾。现在只认 JSON 布尔
+  `true`（严格全等），其余一律报错、连 `GET /plugins` 都不发；文案区分「没传」与「传了非布尔」并给下一步。
+- **内置插件（`bundled:true`）会被删掉**：它们随程序安装、由程序维护，删了升级也补不回来。
+  现在这类插件一律拒删（早于路径守卫判定），只允许停用。
+- **卸载一个正在运行的插件时，返回体不说「已先停用」**：行为本来就是「先停用再删目录」，但返回体只有
+  `{ok,id,removed,note}`，调用方无法回答「它还在后台跑吗」。现在返回 `stopped: true/false`，
+  `note` 按实际情况写明「已先停用再删除」或「本来就没启用」。
+
+### 改进（MCP）
+
+- **`list_families` 一次返回 88KB**：4215 个字族名原样透传（服务端裸响应 87,959 B，经 MCP pretty-print 后约 88KB），而它的用途通常只是
+  「查某个字族的准确名字」。现在与 `list_fonts` 同口径：新增 `query`（大小写无关子串）+ `limit` / `offset`
+  分页（默认并封顶 200 条）+ `full:true` 取全量，返回体为 `{total, families, hasMore, nextOffset, slim}`
+  —— 默认体积约 88KB → **3.9KB**（`full:true` 实测 88,202 B，含外层字段）。`mcp/README.md` 同步更新（工具数仍是 16）。
+- 根 `README.md` 的 MCP 段落改成当前事实：工具数 10 → 16、服务发现的候选链（含注册表 `InstallLocation`
+  与逐盘符）与「陈旧 `api.json` 会被跳过」、`font_detail`（不存在的工具）改为 `list_fonts{family}`。
+
 ## [2.8.7] — 2026-11-30
 
 ### 修复

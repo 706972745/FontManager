@@ -18,9 +18,11 @@ import path from "node:path";
 import {
   DEFAULT_LIST_LIMIT,
   MAX_LIST_LIMIT,
+  TOOLS,
   buildCandidates,
   checkPluginDir,
   collectFamilies,
+  filterFamilies,
   humanizeServerError,
   isPidAlive,
   parseInstallLocations,
@@ -719,4 +721,292 @@ test("连不上主程序时错误里带 base 与 api.json 实路径（不再只�
       return true;
     }
   );
+});
+
+// ═══════════════════ 1.4.0：MCP 四条缺陷的回归（N1 / N2 / N3 / N4）═══════════════════
+//
+// 这四条都是「回退实现就变红」的钉法：
+//   N1 严格布尔 confirm —— 回退成 parseBool 后 "true"/"yes"/1 会真的删目录，断言直接失败；
+//   N2 stopped 标记 —— 回退到旧返回体后 out.stopped 变 undefined，且 note 不含「已先停用」；
+//   N3 list_families 分页 —— 回退成透传后 families 是 4215 条、体积远超 12KB；
+//   N4 bundled 守卫 —— 回退后内置插件的目录会被真删掉，existsSync 断言失败。
+
+/** 造一棵「插件根/plugins/<id>」的临时目录，用来验证「到底删没删」。 */
+function makePluginTree(id: string): { root: string; dir: string } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "zfm-uninstall-"));
+  const dir = path.join(root, "plugins", id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "manifest.json"), "{}");
+  return { root, dir };
+}
+
+/** 造一份「字族表」响应：形状与服务端 `GET /fonts/families` 一致（{families,total}）。 */
+function familiesBody(names: string[]) {
+  return { families: names, total: names.length };
+}
+
+test("N1. uninstall_plugin: confirm 只认严格布尔 true —— \"true\"/\"yes\"/1 一律拒且不发任何请求", async () => {
+  const s = stubFetch([() => json({ plugins: [] })]);
+  try {
+    // 这五种过去都会被 parseBool 当成「同意」
+    for (const bad of ["true", "yes", "1", "on", 1] as unknown[]) {
+      await assert.rejects(
+        () => runTool("uninstall_plugin", { id: "FM-X", confirm: bad as boolean }),
+        (e: Error) => {
+          assert.match(e.message, /confirm 只接受布尔 true/);
+          assert.match(e.message, /什么都没删/);
+          // 文案必须给下一步，而且要说清「只是想去掉插件」该怎么办
+          assert.match(e.message, /set_plugin_enabled\{id,enabled:false\}/);
+          return true;
+        },
+        `confirm=${JSON.stringify(bad)} 必须被拒`
+      );
+    }
+    // 没传 / null / false 走的是另一句文案（要区分「没传」和「传了非布尔」）
+    for (const empty of [undefined, null, false] as unknown[]) {
+      await assert.rejects(
+        () => runTool("uninstall_plugin", { id: "FM-X", confirm: empty as boolean }),
+        (e: Error) => {
+          assert.match(e.message, /confirm:true/);
+          assert.match(e.message, /set_plugin_enabled\{id,enabled:false\}/);
+          return true;
+        }
+      );
+    }
+    await assert.rejects(
+      () => runTool("uninstall_plugin", { id: "FM-X" }),
+      /没传 confirm/,
+      "缺省要明说「没传」，不能和「传错了类型」混成一句"
+    );
+    assert.equal(s.calls.length, 0, "一个字都没删的路径上不该有 HTTP 请求");
+  } finally {
+    s.restore();
+  }
+});
+
+test("N2a. uninstall_plugin: 插件当时在运行 → stopped:true、note 写明「已先停用再删除」", async () => {
+  const { root, dir } = makePluginTree("FM-FAKE");
+  const s = stubFetch([
+    () => json({ plugins: [{ id: "FM-FAKE", name: "假插件", enabled: true, dir }] }),
+    () => json({ ok: true, enabled: false }),
+  ]);
+  try {
+    const out = await runTool("uninstall_plugin", { id: "FM-FAKE", confirm: true });
+    assert.equal(out.ok, true);
+    assert.equal(out.stopped, true, "stopped 必须出现在返回体里");
+    assert.match(out.note, /已先停用/);
+    assert.match(out.note, /停用/, "note 里要能被「/停用|stopped/」这类正则命中");
+    assert.equal(s.calls.length, 2, "GET /plugins + POST /enable");
+    assert.ok(
+      s.calls[1].url.includes("/plugins/FM-FAKE/enable"),
+      "删之前先停用（Windows 上文件被占用会整片删失败）"
+    );
+    assert.deepEqual(s.calls[1].body, { enabled: false });
+    assert.equal(fs.existsSync(dir), false, "目录要真的被删掉");
+  } finally {
+    s.restore();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("N2b. uninstall_plugin: 插件本来没启用 → stopped:false、不多发一次 enable", async () => {
+  const { root, dir } = makePluginTree("FM-IDLE");
+  const s = stubFetch([
+    () => json({ plugins: [{ id: "FM-IDLE", name: "闲插件", enabled: false, dir }] }),
+  ]);
+  try {
+    const out = await runTool("uninstall_plugin", { id: "FM-IDLE", confirm: true });
+    assert.equal(out.stopped, false, "没停用就别撒谎说停了");
+    assert.match(out.note, /未启用/);
+    assert.ok(!out.note.includes("已先停用"), "没停用时不该出现「已先停用」");
+    assert.equal(s.calls.length, 1, "未启用就不该有 POST /enable");
+    assert.ok(!s.calls.some((c) => c.url.includes("/enable")));
+    assert.equal(fs.existsSync(dir), false);
+  } finally {
+    s.restore();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("N4. uninstall_plugin: bundled:true 的内置插件一律拒删（路径合法也不行、目录不动）", async () => {
+  // 故意给一个**完全合法**的插件路径：证明拦住它的是 bundled 守卫，不是路径守卫
+  const { root, dir } = makePluginTree("FM-BUILTIN");
+  const s = stubFetch([
+    () =>
+      json({
+        plugins: [{ id: "FM-BUILTIN", name: "内置插件", enabled: true, bundled: true, dir }],
+      }),
+  ]);
+  try {
+    await assert.rejects(
+      () => runTool("uninstall_plugin", { id: "FM-BUILTIN", confirm: true }),
+      (e: Error) => {
+        assert.match(e.message, /拒删/);
+        assert.match(e.message, /内置插件/);
+        assert.match(e.message, /bundled/);
+        // 文案必须可执行：内置插件只能停用
+        assert.match(e.message, /set_plugin_enabled\{id,enabled:false\}/);
+        return true;
+      }
+    );
+    assert.equal(s.calls.length, 1, "只该有那一次 GET /plugins");
+    assert.ok(
+      !s.calls.some((c) => c.url.includes("/enable")),
+      "拒删的内置插件不该被顺手停掉"
+    );
+    assert.equal(fs.existsSync(dir), true, "目录必须原封不动");
+  } finally {
+    s.restore();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("N3a. list_families: 默认只回 200 条并分页（整表 4215 条 / 88KB → 默认 ≤ 12KB）", async () => {
+  // 按真机规模造：4215 个名字（真机整表约 88KB —— 服务端原始响应 87,959 字节，
+  // MCP full:true 加上 total/full/note 与 pretty-print 后实测 88,202 B）
+  const names = Array.from({ length: 4215 }, (_, i) => `FontFamily ${String(i).padStart(4, "0")}`);
+  const raw = JSON.stringify(familiesBody(names), null, 2);
+  assert.ok(Buffer.byteLength(raw) > 12 * 1024, "夹具本身要够大，否则这条断言没意义");
+
+  const s = stubFetch([() => json(familiesBody(names))]);
+  try {
+    const out = await runTool("list_families", {});
+    assert.ok(s.calls[0].url.includes("/fonts/families"));
+    assert.equal(out.slim, true);
+    assert.equal(out.total, 4215, "total 是命中总数，不是本页条数");
+    assert.equal(out.families.length, MAX_LIST_LIMIT, "默认只回 200 条");
+    assert.equal(out.hasMore, true);
+    assert.equal(out.nextOffset, MAX_LIST_LIMIT);
+    assert.match(out.note, /offset/, "note 要教怎么翻页");
+    assert.match(out.note, /full:true/);
+    assert.deepEqual(Object.keys(out).sort(), [
+      "families",
+      "hasMore",
+      "nextOffset",
+      "note",
+      "slim",
+      "total",
+    ]);
+    const bytes = Buffer.byteLength(JSON.stringify(out, null, 2));
+    assert.ok(bytes <= 12 * 1024, `默认视图必须 ≤ 12KB，实际 ${bytes} 字节`);
+
+    // 翻到最后一页：hasMore 归 false、nextOffset 不再出现、不会再教一次分页
+    const tail = await runTool("list_families", { offset: 4200 });
+    assert.equal(tail.families.length, 15);
+    assert.equal(tail.hasMore, false);
+    assert.equal(tail.nextOffset, undefined);
+    assert.ok(!/要下一页/.test(tail.note));
+  } finally {
+    s.restore();
+  }
+});
+
+test("N3b. list_families: query 大小写无关子串过滤，无命中 total=0 且不是错误", async () => {
+  const names = ["Noto Sans SC", "思源黑体", "NOTO Serif", "Roboto", "Source Han Sans"];
+  const s = stubFetch([() => json(familiesBody(names))]);
+  try {
+    const hit = await runTool("list_families", { query: "noto" });
+    assert.equal(hit.total, 2, "「noto」要同时命中 Noto Sans SC / NOTO Serif");
+    assert.deepEqual(hit.families, ["Noto Sans SC", "NOTO Serif"]);
+    assert.match(hit.note, /noto/, "note 要说清是按什么过滤的");
+
+    const zh = await runTool("list_families", { query: "思源" });
+    assert.deepEqual(zh.families, ["思源黑体"], "中文子串也要能命中");
+
+    // 无命中：空数组 + total=0，**不是**错误（runTool 不抛 = isError:false 那条路径）
+    const none = await runTool("list_families", { query: "这个字族不存在" });
+    assert.equal(none.total, 0);
+    assert.deepEqual(none.families, []);
+    assert.equal(none.hasMore, false);
+
+    // 纯函数口径：非数组 / 空关键词都要稳
+    assert.deepEqual(filterFamilies(undefined, "x"), []);
+    assert.deepEqual(filterFamilies(names, "   "), names);
+    assert.deepEqual(filterFamilies(names, "ROBOTO"), ["Roboto"]);
+  } finally {
+    s.restore();
+  }
+});
+
+test("N3c. list_families: limit/offset 非法值在 MCP 层就拦下（服务端不会被问到）", async () => {
+  const s = stubFetch([() => json(familiesBody(["A"]))]);
+  try {
+    // 三条文案都必须带「该怎么办」—— 只说「错在哪」时 Agent 只能把错念给用户听。
+    await assert.rejects(
+      () => runTool("list_families", { limit: "abc" }),
+      (e: Error) => {
+        assert.match(e.message, /整数/);
+        assert.match(e.message, /例如 limit=50/, "非整数要教一个能照抄的写法");
+        return true;
+      }
+    );
+    await assert.rejects(
+      () => runTool("list_families", { limit: 0 }),
+      (e: Error) => {
+        assert.match(e.message, />= 1|≥ 1/);
+        assert.match(e.message, /offset 分页/, "limit 太小要教怎么翻页");
+        return true;
+      }
+    );
+    await assert.rejects(
+      () => runTool("list_families", { limit: 201 }),
+      /offset/,
+      "超上限要顺手教分页"
+    );
+    await assert.rejects(
+      () => runTool("list_families", { offset: -1 }),
+      (e: Error) => {
+        assert.match(e.message, /offset 必须 ≥ 0/);
+        assert.match(e.message, /offset=200/, "负数要教「第 2 页怎么传」");
+        return true;
+      }
+    );
+    await assert.rejects(
+      () => runTool("list_families", { query: "a", limit: 1.5 }),
+      /整数/
+    );
+    // parseLimit / parseOffset 是 list_fonts 与 list_families 共用的：两边的下一步文案要一致
+    await assert.rejects(() => runTool("list_fonts", { limit: 0 }), /offset 分页/);
+    await assert.rejects(() => runTool("list_fonts", { limit: "abc" }), /例如 limit=50/);
+    await assert.rejects(() => runTool("list_fonts", { offset: -1 }), /offset=200/);
+    assert.equal(s.calls.length, 0, "参数没通过校验就不该发请求");
+    assert.equal(MAX_LIST_LIMIT, 200);
+  } finally {
+    s.restore();
+  }
+});
+
+test("N3d. list_families: full:true 回全集，并在 note 里说明体积代价", async () => {
+  const names = Array.from({ length: 900 }, (_, i) => `F${i}`);
+  const s = stubFetch([() => json(familiesBody(names))]);
+  try {
+    const out = await runTool("list_families", { full: true });
+    assert.equal(out.full, true);
+    assert.equal(out.total, 900);
+    assert.equal(out.families.length, 900, "full:true 要跳过 200 条的分页限制");
+    assert.match(out.note, /88KB|上下文/, "要提前告诉调用方体积代价");
+
+    // full + query 同时用：先过滤再全量返回
+    const filtered = await runTool("list_families", { full: true, query: "f89" });
+    assert.equal(filtered.total, 11, "f89 / f890…f899 共 11 个");
+    assert.equal(filtered.families.length, 11);
+  } finally {
+    s.restore();
+  }
+});
+
+test("N3e. list_families 的 inputSchema 与工具数：四个新参数都在，工具数仍是 16", () => {
+  assert.equal(toolNames().length, 16, "这一轮不加工具，只补参数");
+  const tool = TOOLS.find((t) => t.name === "list_families");
+  assert.ok(tool, "list_families 必须还在");
+  const props = Object.keys(tool.inputSchema.properties ?? {}).sort();
+  assert.deepEqual(props, ["full", "limit", "offset", "query"]);
+  // 描述里必须让 Agent 知道「默认不是全量」
+  assert.match(tool.description, /200/);
+  assert.match(tool.description, /query/);
+  // uninstall_plugin 的 schema 也要把边界写清（否则 Agent 会传 "true" 字符串）
+  const un = TOOLS.find((t) => t.name === "uninstall_plugin");
+  assert.ok(un);
+  assert.match(String(un.inputSchema.properties.confirm.description), /布尔 true/);
+  assert.match(un.description, /bundled/);
 });

@@ -22,8 +22,20 @@
  *   手设 ZFM_API_JSON」就是这么修掉的。
  *
  * 一条贯穿全文件的约定：**默认输出要瘦，全量要显式要**。字体字面（list_fonts）、
- * 快照表（list_snapshots）、插件 manifest（list_plugins）原始响应都是几十到几百 KB，
- * 一次调用就能吃掉一大段会话上下文。所以三者默认走投影，`full: true` 才回原始对象。
+ * 字族表（list_families）、快照表（list_snapshots）、插件 manifest（list_plugins）
+ * 原始响应都是几十到几百 KB，一次调用就能吃掉一大段会话上下文。所以四个都默认走
+ * 投影 / 分页，`full: true` 才回原始对象。
+ *
+ * 1.4.0 这轮补的三条（都是「Agent 会照着说错话」那一类）：
+ *   · `list_families` 原来直接透传服务端整表 —— 整表 4215 条 / 约 88KB（`full:true`
+ *     实测 88,202 B：服务端原始响应 87,959 B + MCP 外层 total/full/note），Agent 只是想要
+ *     某个字族的准确名字，却先吃掉小半个上下文窗口。现在与
+ *     list_fonts 同口径：`query` / `limit` / `offset` / `full`，默认只回 200 条。
+ *   · `uninstall_plugin` 的 `confirm` 原来复用 parseBool()，于是 `"yes"` / `1` /
+ *     `"true"` 都被当成「同意」并**真的把插件目录删掉**。这是全服务唯一不可撤销的操作，
+ *     不能有任何宽容转换：现在只认严格布尔 `true`。
+ *   · 同工具对 `bundled:true` 的内置插件也照删 —— 内置插件随程序安装，删了升级也补不
+ *     回来。现在一律拒删，只允许停用；另外返回体补了 `stopped`，说明「当时在跑，先停了」。
  *
  * 为什么这里要写参数校验（2026-11-30 实测教训）：
  *   服务端对参数是宽容的 —— `stars=6` 会被当成 0（等于**删掉**刚打的分），
@@ -53,7 +65,7 @@ const CLIENT_NAME = (() => {
   if (!raw) return "mcp";
   return /^[a-z0-9._-]{1,40}$/.test(raw) ? `mcp:${raw}` : "mcp";
 })();
-const SERVER_INFO = { name: "fontmanager", version: "1.3.0" };
+const SERVER_INFO = { name: "fontmanager", version: "1.4.0" };
 
 /** `GET /fonts` 的默认/上限页大小。 */
 export const DEFAULT_LIST_LIMIT = 50;
@@ -514,19 +526,39 @@ function argError(message) {
   return new Error(message);
 }
 
-function asInt(raw, name) {
+/**
+ * 整数解析：`limit` / `offset` / `stars` 共用。
+ *
+ * `hint` 是「该怎么办」那半句 —— 必填的下一跳。错误文案只说「错在哪」时，
+ * Agent 只能把「limit 必须是整数」原样念给用户，用户还得自己猜该传什么；
+ * 所以每个调用点都要交代一个可照抄的正确写法。
+ */
+function asInt(raw, name, hint = "") {
   if (typeof raw === "number" && Number.isInteger(raw)) return raw;
   if (typeof raw === "string" && /^[+-]?\d+$/.test(raw.trim())) {
     return Number(raw.trim());
   }
-  throw argError(`${name} 必须是整数，收到的是 ${JSON.stringify(raw)}`);
+  throw argError(
+    `${name} 必须是整数，收到的是 ${JSON.stringify(raw)}` +
+      (hint ? `：${hint}` : "")
+  );
 }
 
 /** `limit`：默认 50，允许 1..200；>200 直接拒绝并给分页指引（不静默夹断）。 */
 export function parseLimit(raw, { def = DEFAULT_LIST_LIMIT, max = MAX_LIST_LIMIT } = {}) {
   if (raw === undefined || raw === null || raw === "") return def;
-  const n = asInt(raw, "limit");
-  if (n < 1) throw argError(`limit 必须 ≥ 1，收到 ${n}`);
+  const n = asInt(
+    raw,
+    "limit",
+    `要传数字（${def === max ? `默认就是 ${def}` : `默认 ${def}，上限 ${max}`}），` +
+      "例如 limit=50；想看全部请用 offset 分页"
+  );
+  if (n < 1) {
+    throw argError(
+      `limit 必须 ≥ 1，收到 ${n}：一次至少要取 1 条，例如 limit=50；` +
+        "想看全部请用 offset 分页（limit=200&offset=200）"
+    );
+  }
   if (n > max) {
     throw argError(
       `limit 最多 ${max}（收到 ${n}）：一次返回太多会把会话上下文撑爆。` +
@@ -539,8 +571,17 @@ export function parseLimit(raw, { def = DEFAULT_LIST_LIMIT, max = MAX_LIST_LIMIT
 /** `offset`：默认 0，必须 ≥ 0。服务端本来就支持，此前 MCP 没透传。 */
 export function parseOffset(raw) {
   if (raw === undefined || raw === null || raw === "") return 0;
-  const n = asInt(raw, "offset");
-  if (n < 0) throw argError(`offset 必须 ≥ 0，收到 ${n}`);
+  const n = asInt(
+    raw,
+    "offset",
+    "要传数字（跳过多少条），例如 offset=0 表示第 1 页、offset=200 表示第 2 页"
+  );
+  if (n < 0) {
+    throw argError(
+      `offset 必须 ≥ 0，收到 ${n}：offset 从 0 开始（0 = 第 1 条，不传就是 0），` +
+        "要看第 2 页请传 offset=200 配合 limit=200"
+    );
+  }
   return n;
 }
 
@@ -557,7 +598,7 @@ export function parseStars(raw) {
       "stars 不能为空：1~5 打星，传 0 表示清除评分（不会默认按 0 处理，避免误删）"
     );
   }
-  const n = asInt(raw, "stars");
+  const n = asInt(raw, "stars", "要传 1~5 的整数打星，或传 0 清除评分");
   if (n < 0 || n > 5) {
     throw argError(`stars 只能是 1~5，或传 0 清除评分；收到 ${n}`);
   }
@@ -734,6 +775,25 @@ export function filterPlugins(list, query) {
     const name = String(p?.name ?? "").toLowerCase();
     return id.includes(q) || name.includes(q);
   });
+}
+
+/**
+ * 字族名列表按关键词过滤（大小写无关的子串匹配）。
+ *
+ * 为什么要有：服务端 `GET /fonts/families` 只接受「给我全部」这一种问法，整表
+ * 4215 条 / 约 88KB（`full:true` 实测 88,202 B）。而 Agent 99% 的场景是「这个字族的
+ * 准确名字是什么」—— 直接透传整表，等于为了找一个名字先读半屏。过滤放在 MCP 层，
+ * 服务端不用改。
+ *
+ * @param {unknown} list 服务端返回的字族名数组
+ * @param {unknown} query 关键词（非字符串 / 空 = 不过滤）
+ * @returns {string[]} 命中项（保持服务端顺序）
+ */
+export function filterFamilies(list, query) {
+  const all = Array.isArray(list) ? list : [];
+  const q = typeof query === "string" ? query.trim().toLowerCase() : "";
+  if (!q) return all;
+  return all.filter((name) => String(name ?? "").toLowerCase().includes(q));
 }
 
 /** 把一页 faces 里的字族名合并进去（去重）。 */
@@ -1005,8 +1065,34 @@ const TOOLS = [
   },
   {
     name: "list_families",
-    description: "列出所有字族名（去重）。想知道准确名字时先用它。",
-    inputSchema: { type: "object", properties: {} },
+    description:
+      "列出字族名（去重）。想知道某个字族的准确名字时先用它。⚠ 默认只回前 200 条并分页 —— 整表实测 4215 条 / 88KB，全量透传会吃掉一大段会话上下文。要找某个字族请传 query（大小写无关的子串匹配），要翻页用 limit + offset，确实要看全表才传 full:true。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description:
+            "关键词，大小写无关的子串匹配（例：query:\"思源\" 或 query:\"noto\"）。找单个字族优先用它，比翻页快得多",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: MAX_LIST_LIMIT,
+          description: `最多返回几条，默认 ${MAX_LIST_LIMIT}，上限 ${MAX_LIST_LIMIT}`,
+        },
+        offset: {
+          type: "integer",
+          minimum: 0,
+          description: "跳过前几条，配合 limit 翻页（默认 0）",
+        },
+        full: {
+          type: "boolean",
+          description:
+            "true = 一次返回全部字族名（实测 4215 条 / 约 88KB，占很多上下文）；默认 false。只建议在需要「全表统计」时用",
+        },
+      },
+    },
   },
   {
     name: "activate_fonts",
@@ -1154,14 +1240,15 @@ const TOOLS = [
   {
     name: "uninstall_plugin",
     description:
-      "彻底卸载插件：先停用，再删掉插件目录（磁盘上的文件一起消失）。⚠ 不可撤销，且本地 API 没有 uninstall 路由，这是 MCP 层直接删目录 —— 所以必须传 confirm:true 才动手，调用前请把插件名念给用户确认。只允许删「插件根目录（…\\FontManager\\plugins）的下一层」，路径为空 / 带 .. / 不在插件根下 / 是根目录本身一律拒删。想留着以后再用请改用 set_plugin_enabled{enabled:false}（只是停用）。",
+      "彻底卸载插件：先停用，再删掉插件目录（磁盘上的文件一起消失）。⚠ 不可撤销，且本地 API 没有 uninstall 路由，这是 MCP 层直接删目录 —— 所以必须传 confirm:true 才动手，调用前请把插件名念给用户确认。confirm 只认 JSON 布尔 true：\"true\" / \"yes\" / 1 这类一律拒，而且一个请求都不会发。内置插件（bundled:true）一律拒删，只能停用。只允许删「插件根目录（…\\FontManager\\plugins）的下一层」，路径为空 / 带 .. / 不在插件根下 / 是根目录本身一律拒删。返回体里的 stopped 说明「当时它是否在运行、已被先停用」。想留着以后再用请改用 set_plugin_enabled{enabled:false}（只是停用）。",
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string", description: "插件 id（用 list_plugins 查准确值）" },
         confirm: {
           type: "boolean",
-          description: "必须显式传 true 才会真的删；不传或 false 都只报错不动手",
+          description:
+            "必须显式传 JSON 布尔 true 才会真的删；不传 / false / 字符串 \"true\" / \"yes\" / 数字 1 都只报错不动手",
         },
       },
       required: ["id", "confirm"],
@@ -1239,8 +1326,52 @@ async function runTool(name, args = {}) {
       }
       return out;
     }
-    case "list_families":
-      return call("GET", "/fonts/families");
+    case "list_families": {
+      // 服务端 `GET /fonts/families` 回的是 `{families:[…], total}`，整表 4215 条 /
+      // 约 88KB（`full:true` 实测 88,202 B，即服务端 87,959 B + 本层 pretty-print 与
+      // total/full/note）—— 而 Agent 通常只想知道「某个字族的
+      // 准确名字」。所以这一条和 list_fonts 同口径：query 定位 + limit/offset 分页，
+      // 默认只回 200 条；确实要全表才传 full:true（那时也把体积代价写在 note 里）。
+      const limit = parseLimit(args.limit, { def: MAX_LIST_LIMIT });
+      const offset = parseOffset(args.offset);
+      const full = parseBool(args.full, "full", false);
+      const data = await call("GET", "/fonts/families");
+      const all = Array.isArray(data.families) ? data.families : [];
+      const hit = filterFamilies(all, args.query);
+      const filteredBy = typeof args.query === "string" ? args.query.trim() : "";
+      if (full) {
+        return {
+          total: hit.length,
+          full: true,
+          families: hit,
+          note:
+            `full=true：字族名全集原样返回（服务端整表 ${all.length} 条 / 约 88KB，` +
+            "会吃掉一大段会话上下文）。" +
+            (filteredBy
+              ? `已按「${filteredBy}」过滤，total 是过滤后的条数；`
+              : "") +
+            "只是想知道某个字族的准确名字，用 query 定位比这个省几十倍上下文。",
+        };
+      }
+      const page = hit.slice(offset, offset + limit);
+      const out = {
+        total: hit.length,
+        families: page,
+        hasMore: false,
+        slim: true,
+        note:
+          `已瘦身：分页返回 ${page.length} 条（limit=${limit}，offset=${offset}，` +
+          `默认 limit=${MAX_LIST_LIMIT}），整表${
+            filteredBy ? `匹配「${filteredBy}」的` : ""
+          }共 ${hit.length} 条。按名字找字族请用 query；确实要全表才传 full:true（约 88KB）。`,
+      };
+      if (hit.length > offset + page.length) {
+        out.hasMore = true;
+        out.nextOffset = offset + page.length;
+        out.note += `要下一页请传 offset=${offset + page.length}。`;
+      }
+      return out;
+    }
     case "activate_fonts":
       return call("POST", "/fonts/activate", {
         families: parseStringArray(args.families),
@@ -1474,12 +1605,20 @@ async function runTool(name, args = {}) {
     }
     case "uninstall_plugin": {
       const id = parseName(args.id, "id");
-      // 默认 false：这是整个 MCP 唯一不可撤销的操作，缺省绝不能当成「同意」。
-      const confirm = parseBool(args.confirm, "confirm", false);
-      if (!confirm) {
+      // N1：这是整个 MCP 唯一不可撤销的操作，所以 confirm **只认严格布尔 true**。
+      // 以前这里复用 parseBool()，于是 confirm:"yes" / confirm:1 / "true" 全被当成
+      // 「同意」，Agent 顺手补一个字符串就真把插件目录删了（实测 ok:true、目录消失）。
+      // 「说句话确认一下」不能变成「删库」，所以这里不做任何宽容转换 —— 也不用
+      // parseBool（它给 enabled/full 用的宽容语义保持不变）。
+      if (args.confirm !== true) {
+        const why =
+          args.confirm === undefined || args.confirm === null
+            ? "没传 confirm"
+            : `confirm 只接受布尔 true，收到的是 ${JSON.stringify(args.confirm)}`;
         throw argError(
-          `uninstall_plugin 会删除插件目录（不可撤销，删了要重新装），` +
-            `确认请传 confirm:true（id=「${id}」）。只是想停用请改用 set_plugin_enabled{id,enabled:false}`
+          `uninstall_plugin 会删除插件目录（不可撤销，删了要重新装），${why}，什么都没删。` +
+            `确认要删「${id}」请显式传 confirm:true（JSON 布尔值，不是 "true" 字符串）；` +
+            `只是想去掉这个插件请用 set_plugin_enabled{id,enabled:false} —— 那只是停用，目录留着`
         );
       }
       const data = await call("GET", "/plugins");
@@ -1499,6 +1638,16 @@ async function runTool(name, args = {}) {
               : "（当前一个插件都没装）")
         );
       }
+      // N4：内置插件（bundled:true）随程序安装、由程序自己维护，删了升级也补不回来，
+      // 而且它的目录本来就不归用户管 —— 一律拒删，只允许停用。放在路径守卫之前：
+      // 这类插件根本不该走到「能不能删这个路径」那一步。
+      if (target.bundled === true) {
+        throw new Error(
+          `拒删：「${id}」（${target.name ?? id}）是**内置插件**（bundled:true），` +
+            "随程序安装、由程序自己维护，删掉后升级也补不回来。什么都没动；" +
+            "不想用它请 set_plugin_enabled{id,enabled:false} 停用（目录留着，随时能再开）"
+        );
+      }
       // 先校验路径再停用：路径不合法时不该把一个好好的插件停掉却删不掉。
       const guard = checkPluginDir(target.dir);
       if (!guard.ok) {
@@ -1508,11 +1657,15 @@ async function runTool(name, args = {}) {
             "要清掉它请去插件中心手动卸载，或先 set_plugin_enabled{enabled:false} 停用"
         );
       }
+      // N2：插件当时在跑的话要先停用再删（Windows 上文件被占用会整片删失败）。
+      // 这一步以前是「静默发生」的 —— 返回体里只有 {ok,id,removed,note}，Agent 不知道
+      // 自己刚把一个正在运行的插件停了，用户问「它怎么没反应了」也答不上来。
+      let stopped = false;
       if (target.enabled === true) {
-        // 进程还在跑就删目录，Windows 会因文件被占用整片失败（还删一半）。
         await call("POST", `/plugins/${encodeURIComponent(id)}/enable`, {
           enabled: false,
         });
+        stopped = true;
       }
       try {
         fs.rmSync(guard.dir, { recursive: true, force: false });
@@ -1524,14 +1677,20 @@ async function runTool(name, args = {}) {
               "关掉相关程序后重试，或去插件中心手动卸载"
             : (e && e.message) || String(e);
         throw new Error(
-          `插件「${id}」已停用，但删目录失败：${why}（目录：${guard.dir}）`
+          `插件「${id}」${stopped ? "已停用" : "未在运行"}，但删目录失败：` +
+            `${why}（目录：${guard.dir}）`
         );
       }
       return {
         ok: true,
         id,
+        stopped,
         removed: guard.dir,
-        note: "插件中心可能仍显示它，重扫后消失；要重新装就再用 install_plugin。",
+        note:
+          (stopped
+            ? "该插件当时在运行，已先停用（enabled:false）再删除目录，进程随之退出。"
+            : "该插件当时未启用，没有额外停用动作，直接删了目录。") +
+          "插件中心可能仍显示它，重扫后消失；要重新装就再用 install_plugin。",
       };
     }
     case "install_plugin": {
