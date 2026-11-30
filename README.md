@@ -46,7 +46,7 @@ and MCP when you want your tools to join in.
 
 ## 🆕 What's new
 
-**2.8.7 — Applying a snapshot no longer registers a duplicate of every same-named font copy in Windows (it used to add `Font Name (2)` entries for 100+ copies); font activation through the local API / MCP now shows up immediately when you query the list; the `allow dangerous operations` switch is written to `api.json` right away instead of after a restart; the MCP server finds the app in custom install locations without any environment variable, and plugins can now be listed, installed, enabled and uninstalled over MCP (11 → 16 tools). The MCP server script is also at **1.5.0** — a stricter uninstall gate, a `bundled` guard, a paginated `list_families`, a `license` whitelist that matches what the app actually stores (with `free` as an aggregate of `free_commercial` + `free_personal`), and `install_plugin` that stops a running plugin, waits for its process to exit and retries instead of leaving a half-updated folder. It's a standalone file, so pull the new `mcp/index.mjs` to get it**
+**2.8.7 — Applying a snapshot no longer registers a duplicate of every same-named font copy in Windows (it used to add `Font Name (2)` entries for 100+ copies); font activation through the local API / MCP now shows up immediately when you query the list; the `allow dangerous operations` switch is written to `api.json` right away instead of after a restart; the MCP server finds the app in custom install locations without any environment variable, and plugins can now be listed, installed, enabled and uninstalled over MCP (11 → 16 tools at the time of the 2.8.7 release). The MCP server script is also at **1.6.0** — a stricter uninstall gate, a `bundled` guard, a paginated `list_families`, a `license` whitelist that matches what the app actually stores (with `free` as an aggregate of `free_commercial` + `free_personal`), `install_plugin` that stops a running plugin, waits for its process to exit and retries instead of leaving a half-updated folder, and `list_curation` so an agent can finally read back ratings and favourites. It's a standalone file, so pull the new `mcp/index.mjs` to get it**
 
 **2.8.6 — The quick panel's expand/collapse animation is rebuilt: it no longer resizes the OS window on every frame (the one thing a 165Hz display could never keep up with), so it stops stuttering and runs 45% faster — 180ms instead of 325ms; expansion now starts from 0px, and the one-frame "flash fully open" on expand is gone**
 
@@ -813,12 +813,14 @@ minted at enable time. **No FontManager change needed.** To see what you actuall
    Cursor work the same way.
 
 Then just ask in conversation — "list my Noto fonts", "apply the work snapshot".
-**All 16 tools** (fonts, families, activation, snapshots, ratings, license
-buckets, plugins — list / install / enable / uninstall — and runtimes) are
+**All 17 tools** (fonts, families, activation, snapshots, ratings, curation,
+license buckets, plugins — list / install / enable / uninstall — and runtimes) are
 documented in **[mcp/README.md](mcp/README.md)**. Every list-style tool is slim by
 default (e.g. `list_families` returns 200 names + `total`, not the whole 88 KB
 table, and takes a `query` for "just tell me the exact name"); pass `full: true`
-when you really want everything.
+when you really want everything. Ratings and favorites can now be read back with
+**`list_curation`** (new in 1.6.0 — `rate_font` also re-reads and reports
+`verified`), so an agent no longer has to guess whether a rating actually landed.
 
 `license` (copyright bucket) takes `free / free_commercial / free_personal / paid / unknown`:
 the last four are the server's real values (`free_commercial` and `free_personal` are
@@ -1087,7 +1089,7 @@ The copyright notice is kept in [LICENSE](LICENSE), as the GPL requires.
 
 ## 🆕 最近更新
 
-**2.8.7 —— 应用快照不再把同名副本逐个注册进系统（旧版会给上百份副本各加一条「名字 (2)」）；通过本地 API / MCP 启停字体后，查询到的启用状态立刻刷新；「允许重大操作」开关切换后立刻写进 api.json，不用再重启软件；MCP 装在自定义目录也能自动找到程序、不用再设环境变量，插件可以直接用 MCP 列出 / 安装 / 启用 / 卸载（工具 11 → 16 个）。MCP 脚本本身也升级到 **1.5.0**：卸载插件的确认闸门只认严格布尔、内置插件拒删、`list_families` 默认分页、`license` 取值对齐程序真实存的分类（`free` 是 `free_commercial` + `free_personal` 的聚合），`install_plugin` 撞上正在运行的插件会先停用、等进程退出再重试，不再留下「manifest 新、二进制旧」的半更新 —— 它是独立文件，想要这些改动请更新仓库里的 `mcp/index.mjs`**
+**2.8.7 —— 应用快照不再把同名副本逐个注册进系统（旧版会给上百份副本各加一条「名字 (2)」）；通过本地 API / MCP 启停字体后，查询到的启用状态立刻刷新；「允许重大操作」开关切换后立刻写进 api.json，不用再重启软件；MCP 装在自定义目录也能自动找到程序、不用再设环境变量，插件可以直接用 MCP 列出 / 安装 / 启用 / 卸载（2.8.7 发布时是 11 → 16 个工具，独立脚本现在到 17 个）。MCP 脚本本身也升级到 **1.6.0**：卸载插件的确认闸门只认严格布尔、内置插件拒删、`list_families` 默认分页、`license` 取值对齐程序真实存的分类（`free` 是 `free_commercial` + `free_personal` 的聚合）、`install_plugin` 撞上正在运行的插件会先停用、等进程退出再重试（不再留下「manifest 新、二进制旧」的半更新），并且新增 `list_curation` —— Agent 终于能把「哪些字体打了星、收藏了哪些」读回来 —— 它是独立文件，想要这些改动请更新仓库里的 `mcp/index.mjs`**
 
 **2.8.6 —— 速览展开 / 收起动画重做：不再每帧改系统窗口尺寸（165Hz 屏上唯一跟不上的那件事），所以不再一卡一卡，而且快了 45%（325ms → 180ms）；展开从 0px 起，展开时「闪一下全展开」也修掉了**
 
@@ -1729,10 +1731,12 @@ curl.exe -X POST -H "Authorization: Bearer $($cfg.token)" -H "Content-Type: appl
    Claude Desktop / Cursor 同理。
 
 之后就可以在对话里说「列出我的思源字体」「应用快照 上班配置」——
-**16 个工具**（字体、字族、启停、快照、评分、按授权分类、插件——列出 / 安装 / 启用 / 卸载——
+**17 个工具**（字体、字族、启停、快照、评分、整理数据、按授权分类、插件——列出 / 安装 / 启用 / 卸载——
 以及运行时）详见 **[mcp/README.md](mcp/README.md)**。
 列表类工具默认都是瘦身口径：`list_families` 默认只回 200 个名字 + 总数（不是整张 88KB 的表），
 要找某个字族的准确名字传 `query` 就行；确实要全量再传 `full: true`。
+现在可以用 `list_curation` 回读评分与收藏（1.6.0 新增），`rate_font` 写完也会自己回读一遍并给出 `verified` ——
+不用再靠「再打一次星」来猜到底写进去了没有。
 
 `license`（版权分类）的取值是 `free / free_commercial / free_personal / paid / unknown`：
 服务端的真值是后四个（`free_commercial` 与 `free_personal` 是两类不同的免费授权），

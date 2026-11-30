@@ -51,6 +51,25 @@
  *     现在是「检测 → 自动停用 → 轮询到 running=false → 重试一次 → 恢复启用」，
  *     仍然失败也把「半更新」风险明确喊出来。
  *
+ * 1.6.0 这轮修的是「写完不回读、做没做看不出来」（16 工具全量矩阵暴露的 D1–D8）：
+ *   · D4 删 / 应用一个**不存在**的快照时，服务端只说「没有名为 X 的快照」，不说**有哪些** ——
+ *     Agent 只能让用户自己去看，或瞎猜一个名字再试。现在失败后先 `GET /snapshots`，
+ *     把现有名字（最多 10 个 + `共 N 份`）拼进错误文案。
+ *   · D5 `rate_font` 写完立刻**回读** `GET /curation` 校验 `ratings[family]` 是否等于刚写的
+ *     星数（`stars:0` 则要求该键消失），不一致就回 `verified:false` + `warning`；
+ *     并补上第 17 个工具 `list_curation` —— 16 个工具里此前**没有任何**整理数据的读工具，
+ *     而 `GET /api/v1/curation` 本来就是只读的。
+ *   · D6 启停前后**点名**被跳过的系统字体（以前只有 `skippedSystem: N` 一个数字，
+ *     Agent 只能说「跳过了一些系统字体」）；预检失败只降级，不让主操作失败。
+ *   · D7 `take_snapshot` 建之前查同名：命中就回 `overwritten:true` + 旧条目数 / 旧建立时间
+ *     （以前同名**静默覆盖**，旧快照连一句招呼都没有）。
+ *   · D8 请求的字族**全部已是目标状态**时干脆**不发写请求**，回 `changed:false` +
+ *     `alreadyActive` / `alreadyInactive`（以前启一个已启用的字族也回 `{ok,active:true}`，
+ *     看不出其实什么都没做）。
+ *   D1–D3 是纯文档：`take_snapshot` 的真实返回形状写回描述；`full` / `enabled` 的**宽容布尔**
+ *   与 `limit` / `offset` 的**数字字符串**边界写进 schema 与 README（实现本来就有意宽容，
+ *   只是从没写在 Agent 能看到的地方）。
+ *
  * 为什么这里要写参数校验（2026-11-30 实测教训）：
  *   服务端对参数是宽容的 —— `stars=6` 会被当成 0（等于**删掉**刚打的分），
  *   `limit="abc"` 静默变 100，`license=abc` 静默返回空集合。Agent 拿到「看起来正常」
@@ -79,7 +98,7 @@ const CLIENT_NAME = (() => {
   if (!raw) return "mcp";
   return /^[a-z0-9._-]{1,40}$/.test(raw) ? `mcp:${raw}` : "mcp";
 })();
-const SERVER_INFO = { name: "fontmanager", version: "1.5.0" };
+const SERVER_INFO = { name: "fontmanager", version: "1.6.0" };
 
 /** `GET /fonts` 的默认/上限页大小。 */
 export const DEFAULT_LIST_LIMIT = 50;
@@ -1507,6 +1526,7 @@ function toolForRoute(rest) {
   if (route === "/runtimes") return "list_runtimes";
   if (route === "/health") return "api_health";
   if (route === "/curation/rating") return "rate_font";
+  if (route === "/curation") return "list_curation";
   return null;
 }
 
@@ -1593,6 +1613,362 @@ async function call(method, route, body) {
   return data;
 }
 
+// ─────────── 1.6.0：快照 / 整理数据 / 启停 的预检与回读（D4–D8）───────────
+//
+// 这一组的共同点：**主操作已经成功了，但返回体不告诉你「实际发生了什么」**。
+// Agent 拿着一个「看起来正常」的返回体就会照着说错话（「已经删了」「已经打分了」
+// 「跳过了一些系统字体」），所以这里补的都是「回读 / 预检 / 点名」，不是新能力。
+
+/** `missingSnapshotMessage()` 最多列几个名字：再多只是把会话拖长。 */
+export const SNAPSHOT_NAME_LIMIT = 10;
+
+/**
+ * `GET /snapshots` 的数组 → 名字列表（保序、去空、去非字符串）。
+ * @param {unknown} list 服务端返回的 `snapshots` 数组
+ * @returns {string[]} 快照名
+ */
+export function snapshotNames(list) {
+  const out = [];
+  for (const s of Array.isArray(list) ? list : []) {
+    if (!s || typeof s !== "object") continue;
+    if (typeof s.name !== "string") continue;
+    const name = s.name.trim();
+    if (name !== "" && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+/**
+ * 快照的 `createdAt`（epoch 毫秒）→ 人能读的本地时间（D7 的「建立于 …」用）。
+ *
+ * 为什么要转：服务端给的是 `1795159878349` 这种毫秒数，Agent 会把它原样念给用户
+ * （「建立于 1795159878349」），而用户想知道的是「昨天下午还是上个月」。
+ *
+ * @param {unknown} ms epoch 毫秒
+ * @returns {string} 形如 `2026-11-30 14:05`，取不到时返回「时间未知」
+ */
+export function formatCreatedAt(ms) {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return "时间未知";
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "时间未知";
+  const pad = (n) => String(n).padStart(2, "0");
+  return (
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
+    `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  );
+}
+
+/**
+ * 「快照不存在」的完整文案（D4）：把**现有哪几份**直接给出来，Agent 不用再问一轮。
+ *
+ * 为什么值得一个纯函数：`delete_snapshot` 与 `apply_snapshot` 两个工具都要这句话，
+ * 文案必须逐字一致（否则同一个错误在两条路径上长得不一样，用户会以为情况不同）。
+ *
+ * @param {string} name 请求的快照名
+ * @param {"delete"|"apply"} action 哪个工具在报错（决定「什么都没删 / 什么都没改」）
+ * @param {string[]} names 服务端现有的快照名
+ * @returns {string} 面向用户的错误文案
+ */
+export function missingSnapshotMessage(name, action, names) {
+  const verb = action === "delete" ? "什么都没删" : "什么都没改";
+  const all = Array.isArray(names)
+    ? names.filter((n) => typeof n === "string" && n.trim() !== "")
+    : [];
+  const head = `没有名为「${name}」的快照，${verb}；`;
+  if (all.length === 0) {
+    return (
+      head +
+      "当前一份快照都没有；先 take_snapshot（不传 families = 全量快照，可作为退路）建一份，" +
+      "再 list_snapshots 看名单"
+    );
+  }
+  const shown = all.slice(0, SNAPSHOT_NAME_LIMIT);
+  const more = all.length > shown.length ? " …" : "";
+  return (
+    head +
+    `现有 ${shown.join(" / ")}${more}（共 ${all.length} 份）；` +
+    "先 list_snapshots 看名单 —— 名字必须完全一致（别把空格、全角括号、大小写抄错）"
+  );
+}
+
+/**
+ * 快照类写操作失败后的补救：先读现有名单，把「有哪几份」拼进**要抛出的那个错误**。
+ *
+ * 三条分支都要留（缺一条就会出现「把别的原因说成快照不存在」）：
+ *   ① 名字**在**现有名单里 → 失败另有原因（权限 / 占用 / 别的 400），原样返回；
+ *   ② 名字不在 → 就是不存在，给出完整名单（`missingSnapshotMessage`）；
+ *   ③ 连名单都读不到 → 在原始错误后面补一句「读名单也失败了」，不假装自己知道有哪些。
+ *
+ * 为什么返回 Error 而不是自己 throw：调用点写 `throw await snapshotFailure(…)` 时，
+ * 「catch 里到底抛了什么」一眼可见 —— 而不是 `catch { helper(); }` 这种「catch 之后
+ * 靠 helper 内部抛错」的隐式控制流（那种写法最容易变成静默吞错）。
+ *
+ * @param {string} name 请求的快照名
+ * @param {"delete"|"apply"} action 哪个工具在报错
+ * @param {unknown} cause 原始错误
+ * @returns {Promise<Error>} 调用方直接 throw
+ */
+async function snapshotFailure(name, action, cause) {
+  const original = (cause && cause.message) || String(cause);
+  let names = null;
+  let readError = "";
+  try {
+    const data = await call("GET", "/snapshots");
+    names = snapshotNames(data && data.snapshots);
+  } catch (e) {
+    names = null;
+    readError = (e && e.message) || String(e);
+  }
+  if (names && names.includes(name)) {
+    // 快照在 → 这次失败不是「不存在」，别把结论带偏
+    return cause instanceof Error ? cause : new Error(original);
+  }
+  if (!names) {
+    return new Error(
+      `${original}\n（想顺手读一遍快照名单来说明「现有哪几份」，但也失败了：${readError}；` +
+        "下一步：先 list_snapshots 看名单，确认名字后再试）"
+    );
+  }
+  return new Error(missingSnapshotMessage(name, action, names));
+}
+
+/**
+ * 预检一个字族 → 「有哪些字面、几个已启用、几个动得了」。
+ *
+ * 为什么要多花 n 个请求（n = 字族数）：服务端 `set_family_active` 只回
+ * `{faces, skippedSystem}` 两个数字 —— 前者是「动到了几个字面」，后者是「跳过几个
+ * 系统字体」，都不说是**哪几个字族**。而 `active` 只说明「当前启没启用」，
+ * 所以「启用一个已经启用的字族」和「真的刚启用」返回体一模一样（D8），
+ * 「停用系统字体」也只多一个数字（D6）。这两件事都只能靠读一遍字体库才知道。
+ *
+ * 页大小用 200（MCP 上限）而不是 1：全库 6895 面 / 4215 族 ≈ 1.6 面/族，一个字族
+ * 一次请求就取全了；`limit=1` 只能看到**一个**字面，`activeFaces` / `deactivatableFaces`
+ * 会变成一个抽样猜测 —— 那就等于用猜的数字去回答用户。
+ *
+ * @param {string[]} families 字族名（已去重）
+ * @returns {Promise<Array<{family: string, exists: boolean, faceCount: number,
+ *   activeFaces: number, deactivatableFaces: number, complete: boolean}>>} 逐族预检结果
+ */
+export async function inspectFamilies(families) {
+  const out = [];
+  for (const family of Array.isArray(families) ? families : []) {
+    const q = new URLSearchParams({
+      family,
+      limit: String(MAX_LIST_LIMIT),
+      offset: "0",
+    });
+    const data = await call("GET", `/fonts?${q}`);
+    const faces = Array.isArray(data && data.faces) ? data.faces : [];
+    const faceCount = typeof data.total === "number" ? data.total : faces.length;
+    let activeFaces = 0;
+    let deactivatableFaces = 0;
+    for (const f of faces) {
+      if (!f || typeof f !== "object") continue;
+      if (f.active === true) activeFaces += 1;
+      if (f.deactivatable === true) deactivatableFaces += 1;
+    }
+    out.push({
+      family,
+      exists: faceCount > 0,
+      faceCount,
+      activeFaces,
+      deactivatableFaces,
+      // total 比这一页多 = 没看全，就不能拿「这一页全启用」去断言「整族全启用」
+      complete: faceCount <= faces.length,
+    });
+  }
+  return out;
+}
+
+/**
+ * 启停一个字族名单：**先预检，再决定要不要真发写请求**（D6 + D8 共用一份实现）。
+ *
+ * 两个工具必须完全对称（同一个错误在两个工具上长得不一样，用户会以为情况不同），
+ * 所以只有 `active` 一个开关，其余全部按它推导。
+ *
+ * 四条不变量：
+ *   ① 预检失败**只降级**：照原样调用服务端，`note` 说明「预检失败，无法点名被跳过的字族」，
+ *      绝不让「让回答更准确」的辅助请求把用户真正想做的启停搞失败；
+ *   ② 全部已是目标状态时**一个写请求都不发**（`changed:false`）—— 否则「启用一个已启用的
+ *      字族」会回一个看起来像成功、实际什么都没做的 200，Agent 会当成「刚做了」；
+ *   ③ `changed` 只表示「**真有字面被改动**」，由服务端真值 `data.faces > 0` 决定 ——
+ *      纯系统字体那组会回 `faces:0, skippedSystem:N`，那时 `changed:false`（什么都没变），
+ *      `note` 里点名原因，别让 Agent 把「发过写请求」念成「已经生效」；
+ *   ④ `skippedSystem`（服务端计的字面数）与预检算出来的字面数不一致时要**说出来**，
+ *      那个数字就别当真了。
+ *
+ * @param {string[]} families 字族名（已校验、去重）
+ * @param {boolean} active true = 启用，false = 停用
+ * @returns {Promise<object>} 面向 Agent 的返回体（`changed` 恒在）
+ */
+async function setFamiliesActive(families, active) {
+  const route = active ? "/fonts/activate" : "/fonts/deactivate";
+  const settledKey = active ? "alreadyActive" : "alreadyInactive";
+  const verb = active ? "启用" : "停用";
+
+  let probes = null;
+  let precheckError = "";
+  try {
+    probes = await inspectFamilies(families);
+  } catch (e) {
+    probes = null;
+    precheckError = (e && e.message) || String(e);
+  }
+
+  const settled = [];
+  const skippedFamilies = [];
+  let skippedFaces = 0;
+  for (const p of probes || []) {
+    if (!p.complete || p.faceCount <= 0) continue;
+    if (active ? p.activeFaces === p.faceCount : p.activeFaces === 0) {
+      settled.push(p.family);
+    }
+    // 「所有字面的 deactivatable 都不为 true」= 系统字体（deactivatable 就是
+    // `source != System`，与当前启没启用无关）
+    if (p.deactivatableFaces === 0) {
+      skippedFamilies.push(p.family);
+      skippedFaces += p.faceCount;
+    }
+  }
+
+  const notes = [];
+  if (precheckError) {
+    notes.push(
+      `预检失败，无法点名被跳过的字族（${precheckError}）；` +
+        "下面只有服务端给的计数，想知道是哪些字族请用 list_fonts{family} 逐个看 deactivatable"
+    );
+  }
+
+  if (probes && settled.length === families.length) {
+    const out = {
+      ok: true,
+      changed: false,
+      [settledKey]: settled,
+    };
+    if (skippedFamilies.length > 0) {
+      // 系统字体本来就是启用状态，所以「启用系统字体」也会走到这一支 —— 顺带说清
+      out.skippedFamilies = skippedFamilies;
+    }
+    out.note =
+      `本来就是${verb}状态，没有重复操作（${settled.join(" / ")} 的每个字面都已经是${verb}的）` +
+      (skippedFamilies.length > 0
+        ? `；其中 ${skippedFamilies.join(" / ")} 是系统字体（deactivatable:false），本来就动不了`
+        : "") +
+      (active
+        ? "；要让它重新加载（比如字体文件改过）请先 deactivate_fonts 再 activate_fonts"
+        : "");
+    return out;
+  }
+
+  const data = await call("POST", route, { families });
+  // `changed` 由**服务端真值**决定，不是「发过写请求」就算改过：
+  // 传一组纯系统字体时服务端回 `faces:0, skippedSystem:N`（容器里改不动），
+  // 如果这时还回 changed:true，Agent 会念成「已经启用了」—— 而那正是一个字体都没启用。
+  const faces = typeof data?.faces === "number" ? data.faces : 0;
+  const changed = faces > 0;
+  const out = {
+    ...(data && typeof data === "object" ? data : {}),
+    changed,
+  };
+  if (probes) {
+    out[settledKey] = settled;
+    out.skippedFamilies = skippedFamilies;
+    if (skippedFamilies.length > 0) {
+      notes.unshift(
+        `跳过了 ${skippedFamilies.length} 个系统字体字族（改不动，deactivatable:false）：` +
+          `${skippedFamilies.join(" / ")}，共 ${skippedFaces} 个字面`
+      );
+    }
+    const reported =
+      typeof data?.skippedSystem === "number" ? data.skippedSystem : null;
+    if (reported !== null && reported !== skippedFaces) {
+      notes.push(
+        `服务端计数 skippedSystem=${reported}（字面数），MCP 预检判定为系统字体的有 ` +
+          `${skippedFaces} 个字面（${skippedFamilies.length} 个字族）—— 两边对不上，` +
+          "多半是扫描快照旧了；要准确点名请先在界面里重扫字体库"
+      );
+    }
+  }
+  if (!changed) {
+    // 走了 POST 却 faces:0 —— 必须说清「什么都没变」，否则 changed:false 会被误读成
+    // 「已经处于目标状态」（那属于上面预检短路那一支，文案不同）。
+    const skippedSystem =
+      typeof data?.skippedSystem === "number" ? data.skippedSystem : null;
+    const counted = skippedSystem === null ? "" : `，skippedSystem=${skippedSystem}`;
+    notes.unshift(
+      `服务端没有改动任何字面（faces:0${counted}）—— 没有任何字面被改动：` +
+        (skippedFamilies.length > 0
+          ? `这些字族都是系统字体（deactivatable:false），容器里改不动；` +
+            `changed:false 就是「什么都没变」，别念成「已经${verb}了」`
+          : // 预检缺失（降级路径）时不知道原因，就**不猜**：只说结果 + 给查法
+            "想知道是哪几个字族动不了，用 list_fonts{family} 看它们的 deactivatable；" +
+            `changed:false 就是「什么都没变」，别念成「已经${verb}了」`)
+    );
+  }
+  out.note = notes.join("；");
+  return out;
+}
+
+/**
+ * 整理数据（`GET /curation`）→ 默认瘦身视图（D5）。
+ *
+ * 为什么不直接透传：真机实测原始响应 **465,169 B**，主要不是 tags / collections，
+ * 而是 `notes`（字族备注，本机 **1992 个键**）。Agent 问「我收藏了哪些 / 哪些打了星」
+ * 时只需要 `ratings` / `favorites` 两个小对象 + 五个计数（几百字节）。
+ * 明细一律留在 `full:true` 后面 —— 否则一次调用 465KB，比瘦身前的 list_families（88KB）还糟。
+ *
+ * `counts` 一律用 `Object.keys(x).length` / `array.length` 算，**绝不把明细拷进来**。
+ *
+ * @param {unknown} raw 服务端返回的整理数据
+ * @param {{full?: boolean}} [opts] full = true 时原样返回整个对象
+ * @returns {object} 面向 Agent 的返回体（默认 ≤ 1KB）
+ */
+export function projectCuration(raw, { full = false } = {}) {
+  const c = raw && typeof raw === "object" ? raw : {};
+  const ratings =
+    c.ratings && typeof c.ratings === "object" && !Array.isArray(c.ratings)
+      ? c.ratings
+      : {};
+  const favorites = Array.isArray(c.favorites) ? c.favorites : [];
+  const tags = c.tags && typeof c.tags === "object" && !Array.isArray(c.tags) ? c.tags : {};
+  const collections =
+    c.collections && typeof c.collections === "object" && !Array.isArray(c.collections)
+      ? c.collections
+      : {};
+  const notes =
+    c.notes && typeof c.notes === "object" && !Array.isArray(c.notes) ? c.notes : {};
+  const counts = {
+    ratings: Object.keys(ratings).length,
+    favorites: favorites.length,
+    tags: Object.keys(tags).length,
+    collections: Object.keys(collections).length,
+    notes: Object.keys(notes).length,
+  };
+  if (full) {
+    return {
+      ...c,
+      full: true,
+      note:
+        "full=true：原样返回 GET /curation 的整个对象 —— 实测**约 465KB，主要是 notes**" +
+        `（${counts.notes} 个字族备注，本机就占了绝大部分；另有 tags ${counts.tags} 键、` +
+        `collections ${counts.collections} 键）。只看计数与评分收藏请用默认视图（≤ 1KB）。`,
+    };
+  }
+  return {
+    counts,
+    ratings,
+    favorites,
+    slim: true,
+    note:
+      `已瘦身：counts 是五个计数（ratings ${counts.ratings} 个 / favorites ` +
+      `${counts.favorites} 个 / tags 涉及 ${counts.tags} 个字族 / collections ` +
+      `${counts.collections} 个分组 / notes ${counts.notes} 个字族备注）；` +
+      "ratings 是「字族 → 1~5 星」、favorites 是字族名数组，两个都很小所以原样给。" +
+      "tags / collections / notes 明细一律不搬（整份约 465KB，主要是 notes），要看传 full:true。" +
+      "查某个字族打了几星也可以直接看这里，不必逐族 rate_font 试。",
+  };
+}
+
 // ───────────────────────────── 工具定义 ─────────────────────────────
 
 const TOOLS = [
@@ -1618,17 +1994,19 @@ const TOOLS = [
           type: "integer",
           minimum: 1,
           maximum: MAX_LIST_LIMIT,
-          description: `最多返回几条，默认 ${DEFAULT_LIST_LIMIT}，上限 ${MAX_LIST_LIMIT}`,
+          description: `最多返回几条，默认 ${DEFAULT_LIST_LIMIT}，上限 ${MAX_LIST_LIMIT}。也接受数字字符串（"5" 等于 5）；非数字（"abc"）和小数（1.5）会报错，不会静默变成默认值`,
         },
         offset: {
           type: "integer",
           minimum: 0,
-          description: "跳过前几条，配合 limit 翻页（默认 0）",
+          description:
+            "跳过前几条，配合 limit 翻页（默认 0）。同样接受数字字符串（\"200\"），非数字与小数报错",
         },
         full: {
           type: "boolean",
           description:
-            "true = 返回服务端原始全量字面字段（含 copyright/localizedNames/panose/previewPath 等）；默认 false",
+            "true = 返回服务端原始全量字面字段（含 copyright/localizedNames/panose/previewPath 等）；默认 false。" +
+            "走宽容布尔：true / 1 / \"true\" / \"yes\" / \"on\" / 启用 / 开启 都算 true，反向同理（全服务只有 uninstall_plugin.confirm 例外，只认严格布尔 true）",
         },
       },
     },
@@ -1649,24 +2027,30 @@ const TOOLS = [
           type: "integer",
           minimum: 1,
           maximum: MAX_LIST_LIMIT,
-          description: `最多返回几条，默认 ${MAX_LIST_LIMIT}，上限 ${MAX_LIST_LIMIT}`,
+          description: `最多返回几条，默认 ${MAX_LIST_LIMIT}，上限 ${MAX_LIST_LIMIT}。也接受数字字符串（"200"）；非数字（"abc"）与小数（1.5）会报错，不会静默变成默认值`,
         },
         offset: {
           type: "integer",
           minimum: 0,
-          description: "跳过前几条，配合 limit 翻页（默认 0）",
+          description:
+            "跳过前几条，配合 limit 翻页（默认 0）。同样接受数字字符串，非数字与小数报错",
         },
         full: {
           type: "boolean",
           description:
-            "true = 一次返回全部字族名（实测 4215 条 / 约 88KB，占很多上下文）；默认 false。只建议在需要「全表统计」时用",
+            "true = 一次返回全部字族名（实测 4215 条 / 约 88KB，占很多上下文）；默认 false。只建议在需要「全表统计」时用。" +
+            "走宽容布尔：true / 1 / \"true\" / \"yes\" / \"on\" / 启用 / 开启 都算 true，反向同理",
         },
       },
     },
   },
   {
     name: "activate_fonts",
-    description: "启用字体族（会写注册表，立刻在其它软件里可用）。只传字族名即可。",
+    description:
+      "启用字体族（会写注册表，立刻在其它软件里可用）。只传字族名即可。" +
+      "返回体带 changed：**只有真有字面被改动才为 true**；请求的字族全部已启用时 changed:false 且**一个写请求都不发**（alreadyActive 列出它们）；" +
+      "全是系统字体（容器里改不动，服务端回 faces:0）时也是 changed:false —— 这时看 skippedFamilies 与 note，别念成「已经启用了」。" +
+      "skippedFamilies 点名被跳过的系统字体字族（deactivatable:false）。预检失败只降级（note 说明），不影响启停本身。",
     inputSchema: {
       type: "object",
       properties: {
@@ -1681,7 +2065,11 @@ const TOOLS = [
   },
   {
     name: "deactivate_fonts",
-    description: "停用字体族。系统字体改不动，会被跳过并在结果里说明。",
+    description:
+      "停用字体族。系统字体改不动，会被跳过并在 skippedFamilies 里**点名**（以前只有 skippedSystem 一个计数）。" +
+      "返回体带 changed：**只有真有字面被改动才为 true**；请求的字族全部已停用时 changed:false 且不发写请求（alreadyInactive 列出它们）；" +
+      "全是系统字体（服务端回 faces:0）时也是 changed:false + skippedFamilies 点名 —— 那是「什么都没变」，不是「已经停用了」。" +
+      "预检失败只降级（note 说明），不影响停用本身。",
     inputSchema: {
       type: "object",
       properties: {
@@ -1708,7 +2096,9 @@ const TOOLS = [
   {
     name: "take_snapshot",
     description:
-      "新建快照。不传 families 就收录**当前已启用的全部字体**（这是「全量快照」，应用它能把库还原到这个状态）；传了就只收这些字族（这种「局部快照」应用时会把快照之外的库内字体停用，小心）。返回只给 {ok,name,entries} 条目数，不回整份快照表。",
+      "新建快照。不传 families 就收录**当前已启用的全部字体**（这是「全量快照」，应用它能把库还原到这个状态）；传了就只收这些字族（这种「局部快照」应用时会把快照之外的库内字体停用，小心）。" +
+      "返回 {ok, name, entries, slim, note}（entries 是本次新建这份的条目数），**不回整份快照表** —— 要看全部快照用 list_snapshots，要看 entries 明细用 list_snapshots{full:true}。" +
+      "同名快照会被**覆盖**：建之前会先查一遍，命中就回 overwritten:true + previousEntries / previousCreatedAt（原条目数、原建立时间），没命中回 overwritten:false；想保留旧的就换个名字。",
     inputSchema: {
       type: "object",
       properties: {
@@ -1721,7 +2111,7 @@ const TOOLS = [
   {
     name: "apply_snapshot",
     description:
-      "把某个快照应用到当前字体库。⚠ 破坏性：它按「快照即全集」执行 —— **快照之外、当前已启用的库内字体会被全部停用**（实测一份单字族快照能把约 960 个字面一次停掉），系统字体不动。所以：① 想「还原到某个状态」请用全量快照（take_snapshot 不传 families）；② 应用前先 take_snapshot 建一份当前状态的全量快照当退路。⚠ 耗时：大批量（数百字面）实测可达数分钟（停用 730 个字面用了 250 秒），客户端工具超时不要立刻重试 —— 先用 list_snapshots / list_fonts 看当前状态，很可能它已经在跑或已经做完了。返回 report.deactivated > 0 时会有 warning + 恢复指引。已知限制：同名重复副本会多启用一份，详见 README。",
+      "把某个快照应用到当前字体库。⚠ 破坏性：它按「快照即全集」执行 —— **快照之外、当前已启用的库内字体会被全部停用**（实测一份单字族快照能把约 960 个字面一次停掉），系统字体不动。所以：① 想「还原到某个状态」请用全量快照（take_snapshot 不传 families）；② 应用前先 take_snapshot 建一份当前状态的全量快照当退路。⚠ 耗时：大批量（数百字面）实测可达数分钟（停用 730 个字面用了 250 秒），客户端工具超时不要立刻重试 —— 先用 list_snapshots / list_fonts 看当前状态，很可能它已经在跑或已经做完了。返回 report.deactivated > 0 时会有 warning + 恢复指引。快照名不存在时会列出**现有哪几份**（不是只说「没有」）。已知限制：同名重复副本会多启用一份，详见 README。",
     inputSchema: {
       type: "object",
       properties: { name: { type: "string" } },
@@ -1730,7 +2120,8 @@ const TOOLS = [
   },
   {
     name: "delete_snapshot",
-    description: "删除快照。take_snapshot 的对称操作，测试或试用时用来收尾。",
+    description:
+      "删除快照。take_snapshot 的对称操作，测试或试用时用来收尾。名字不存在时会先读一遍快照表，把**现有哪几份**（最多 10 个 + 共 N 份）写进错误，不用再自己猜或让用户去界面上看。",
     inputSchema: {
       type: "object",
       properties: { name: { type: "string" } },
@@ -1740,7 +2131,9 @@ const TOOLS = [
   {
     name: "rate_font",
     description:
-      "给字族打 1~5 星（自动收进收藏）；传 0 清除评分。字族必须已存在于库中。",
+      "给字族打 1~5 星（自动收进收藏）；传 0 清除评分。字族必须已存在于库中。" +
+      "写完会**回读** GET /curation 校验：一致回 verified:true，不一致回 verified:false + warning（含实际值与期望值）；" +
+      "回读失败不算写入失败（回 verified:false + note 说明）。要查评分与收藏请用 list_curation。",
     inputSchema: {
       type: "object",
       properties: {
@@ -1753,6 +2146,27 @@ const TOOLS = [
         },
       },
       required: ["family", "stars"],
+    },
+  },
+  {
+    name: "list_curation",
+    description:
+      "查哪些字族打了星 / 收藏了哪些 / 有哪些标签与分组与备注（整理数据只读）。" +
+      "`rate_font` 写完的回读就用它。默认瘦身（≤ 1KB）：{counts:{ratings,favorites,tags,collections,notes}, ratings, favorites} —— " +
+      "ratings 是「字族 → 1~5 星」、favorites 是字族名数组，两个都很小所以原样给；" +
+      "tags（字族 → 标签）/ collections（分组 → 字体名单）/ notes（字族 → 备注）的**明细默认一律不搬** —— " +
+      "整份 GET /curation 实测约 465KB，绝大部分是 notes（本机 1992 个字族备注）。要看明细传 full:true（那时原样返回整个对象）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        full: {
+          type: "boolean",
+          description:
+            "true = 原样返回 GET /curation 的整个对象（含 tags / collections / notes；实测约 465KB，主要是 notes）；" +
+            "默认 false 只给五个计数 + ratings + favorites（≤ 1KB）。" +
+            "走宽容布尔：true / 1 / \"true\" / \"yes\" / \"on\" / 启用 / 开启 都算 true",
+        },
+      },
     },
   },
   {
@@ -1791,7 +2205,8 @@ const TOOLS = [
         full: {
           type: "boolean",
           description:
-            "true = 返回服务端原始全量数据（含上千字的 description、hooks、permissions、requirements）；默认 false",
+            "true = 返回服务端原始全量数据（含上千字的 description、hooks、permissions、requirements）；默认 false。" +
+            "走宽容布尔：true / 1 / \"true\" / \"yes\" / \"on\" / 启用 / 开启 都算 true，反向同理",
         },
       },
     },
@@ -1806,7 +2221,9 @@ const TOOLS = [
         id: { type: "string", description: "插件 id（用 list_plugins 查准确值）" },
         enabled: {
           type: "boolean",
-          description: "true/省略 = 启用；false = 停用",
+          description:
+            "true/省略 = 启用；false = 停用。走宽容布尔：true / 1 / \"true\" / \"yes\" / \"on\" / 启用 / 开启 都算 true，反向同理" +
+            "（全服务唯一例外是 uninstall_plugin.confirm，那个只认严格布尔 true）",
         },
       },
       required: ["id"],
@@ -1963,13 +2380,10 @@ async function runTool(name, args = {}) {
       return out;
     }
     case "activate_fonts":
-      return call("POST", "/fonts/activate", {
-        families: parseStringArray(args.families),
-      });
+      // 先 parseStringArray：空名单/非法项要在发任何请求（包括预检）之前就拒掉。
+      return await setFamiliesActive(parseStringArray(args.families), true);
     case "deactivate_fonts":
-      return call("POST", "/fonts/deactivate", {
-        families: parseStringArray(args.families),
-      });
+      return await setFamiliesActive(parseStringArray(args.families), false);
     case "list_snapshots": {
       // 整表 188KB 里 99% 是 entries 明细，而「我有哪些快照」只需要名字 / 时间 / 条目数。
       const data = await call("GET", "/snapshots");
@@ -2008,33 +2422,78 @@ async function runTool(name, args = {}) {
         }
         return f.trim();
       });
+      // D7：同名快照是**静默覆盖**（服务端 `POST /snapshots` 直接 upsert，createdAt 会被改写）。
+      // 用户丢掉一份退路时至少该被告知，所以建之前先查一遍；查不到就退化成「不知道」，
+      // 绝不让这次只读探测把建快照搞失败。
+      let previous = null;
+      let precheckError = "";
+      try {
+        const listed = await call("GET", "/snapshots");
+        const all = Array.isArray(listed && listed.snapshots) ? listed.snapshots : [];
+        const hit = all.find((s) => s && String(s.name) === name);
+        if (hit) previous = projectSnapshot(hit);
+      } catch (e) {
+        previous = null;
+        precheckError = (e && e.message) || String(e);
+      }
       const data = await call("POST", "/snapshots", { name, families: clean });
       // 服务端回的是「整份快照表」（全量快照那次回 336KB），而调用方只想知道
       // 「建成了没、收了多少条」—— 所以只挑本次新建的那份，取条目数。
       const all = Array.isArray(data.snapshots) ? data.snapshots : [];
       const hit = all.find((s) => s && String(s.name) === name);
-      return {
+      const out = {
         ok: data.ok !== false,
         name,
         entries: hit && Array.isArray(hit.entries) ? hit.entries.length : 0,
         slim: true,
-        note:
-          "已瘦身：只回新建这份的条目数，不回整份快照表（全量快照那次原始响应 336KB）。" +
-          "要看全部快照用 list_snapshots，要看 entries 明细用 list_snapshots{full:true}。" +
-          (clean.length === 0
-            ? ""
-            : "注意这份是「局部快照」：应用它会把快照之外的库内字体停用。" +
-              "另外局部快照收录的是这些字族的**全部**字面 —— 包括当前未启用的那些，" +
-              "应用时会一并启用（实测 718 个已启用字族 → 1706 条，而当时活跃字面只有 966）。"),
+        // 恒为布尔（不用 undefined）：Agent 会直接念这个字段
+        overwritten: previous !== null,
+        note: "",
       };
+      if (previous) {
+        out.previousEntries = previous.entries;
+        out.previousCreatedAt = previous.createdAt;
+      }
+      const notes = [];
+      if (previous) {
+        notes.push(
+          `已**覆盖同名快照**（原来那份 ${previous.entries} 条，建立于 ` +
+            `${formatCreatedAt(previous.createdAt)}）—— 旧的那份没了；` +
+            "想保留旧的就换个名字再建（比如带上日期）"
+        );
+      } else if (precheckError) {
+        notes.push(
+          `建立前想查一下有没有同名快照，但读快照表失败（${precheckError}）——` +
+            "所以 overwritten:false 只是「没查到」，不保证没有覆盖；用 list_snapshots 核对一下"
+        );
+      }
+      notes.push(
+        "已瘦身：只回新建这份的条目数，不回整份快照表（全量快照那次原始响应 336KB）。" +
+          "要看全部快照用 list_snapshots，要看 entries 明细用 list_snapshots{full:true}。"
+      );
+      if (clean.length > 0) {
+        notes.push(
+          "注意这份是「局部快照」：应用它会把快照之外的库内字体停用。" +
+            "另外局部快照收录的是这些字族的**全部**字面 —— 包括当前未启用的那些，" +
+            "应用时会一并启用（实测 718 个已启用字族 → 1706 条，而当时活跃字面只有 966）。"
+        );
+      }
+      out.note = notes.join("；");
+      return out;
     }
     case "apply_snapshot": {
       const name = parseName(args.name, "name");
-      const data = await call(
-        "POST",
-        `/snapshots/${encodeURIComponent(name)}/apply`,
-        {}
-      );
+      let data;
+      try {
+        data = await call(
+          "POST",
+          `/snapshots/${encodeURIComponent(name)}/apply`,
+          {}
+        );
+      } catch (e) {
+        // D4：名字打错时服务端只说「没有名为 X 的快照」，不说有哪些 —— 补上名单
+        throw await snapshotFailure(name, "apply", e);
+      }
       // 「快照即全集」这条语义对调用方是隐形的：report 里只有一个数字，用户看不到
       // 「我刚刚停掉了 960 个字面」。所以 deactivated > 0 时必须显式喊出来 + 给退路。
       const report =
@@ -2057,11 +2516,16 @@ async function runTool(name, args = {}) {
       }
       return data;
     }
-    case "delete_snapshot":
-      return call(
-        "DELETE",
-        `/snapshots/${encodeURIComponent(parseName(args.name, "name"))}`
-      );
+    case "delete_snapshot": {
+      const name = parseName(args.name, "name");
+      try {
+        return await call("DELETE", `/snapshots/${encodeURIComponent(name)}`);
+      } catch (e) {
+        // D4：服务端只回「HTTP 400：没有名为「X」的快照」。先读一遍名单再抛，
+        // 让 Agent 一次就能说「现有 fthth / 852，你要删哪个？」
+        throw await snapshotFailure(name, "delete", e);
+      }
+    }
     case "rate_font": {
       const family = parseName(args.family, "family");
       const stars = parseStars(args.stars);
@@ -2076,7 +2540,77 @@ async function runTool(name, args = {}) {
           `字体库里没有「${family}」这个字族；先用 list_families 或 list_fonts{query} 查准确名字`
         );
       }
-      return call("PUT", "/curation/rating", { family, stars });
+      const written = await call("PUT", "/curation/rating", { family, stars });
+      const out = {
+        ...(written && typeof written === "object" ? written : {}),
+        family,
+        stars,
+      };
+      // D5：写完**回读**校验。服务端 set_rating 的返回体是它自己记下的值
+      // （`{ok, family, stars}`），而不是读出来的真值 —— 写与读是不是同一份数据、
+      // 有没有被 prefs 里的旧值盖掉，只有 GET /curation 说了算。
+      //
+      // 成本说明：GET /curation 的原始响应实测 **465,169 B**（主要是 notes，1992 个字族备注）。
+      // 这里只从里面取 `ratings[family]` 一个值做比较，**绝不把响应透传给调用方** ——
+      // 一次 465KB 的内部开销换来「打星到底写没写进去」的确定答案，值得；但不能让它
+      // 变成返回体的一部分（那会把会话上下文一次吃光）。
+      let curation = null;
+      let readError = "";
+      try {
+        curation = await call("GET", "/curation");
+      } catch (e) {
+        curation = null;
+        readError = (e && e.message) || String(e);
+      }
+      if (!curation) {
+        // 回读失败 ≠ 写入失败：PUT 已经 200 了，不能因为这次只读请求失败就说没写成。
+        out.verified = false;
+        out.note =
+          `写入请求已成功（服务端回了 ok），但回读 GET /curation 失败（${readError}）—— ` +
+          "这不代表写入失败；用 list_curation 复核一下当前评分再决定要不要重写";
+        return out;
+      }
+      const ratings =
+        curation.ratings &&
+        typeof curation.ratings === "object" &&
+        !Array.isArray(curation.ratings)
+          ? curation.ratings
+          : {};
+      const has = Object.prototype.hasOwnProperty.call(ratings, family);
+      const actual = has ? ratings[family] : undefined;
+      if (stars >= 1) {
+        if (actual === stars) {
+          out.verified = true;
+          out.note =
+            `回读一致：GET /curation 的 ratings["${family}"] = ${actual}。` +
+            "（打分时会自动收进 favorites，可用 list_curation 看）";
+        } else {
+          out.verified = false;
+          out.warning =
+            `回读不一致：刚写了 ${stars} 星，但 GET /curation 里 ratings["${family}"] = ` +
+            `${has ? JSON.stringify(actual) : "不存在"}（期望 ${stars}）—— ` +
+            "可能是写入没落盘或被别的进程覆盖；用 list_curation 再看一次，仍不一致就重写一遍";
+        }
+      } else if (!has) {
+        out.verified = true;
+        out.note =
+          `回读一致：GET /curation 里已经没有 ratings["${family}"]（评分已清除）。` +
+          "注意「清除评分」不会取消收藏（服务端行为），收藏还在 favorites 里";
+      } else {
+        out.verified = false;
+        out.warning =
+          `回读不一致：传的是 stars:0（清除评分），但 GET /curation 里 ` +
+          `ratings["${family}"] 还是 ${JSON.stringify(actual)}（期望这个键不存在）—— ` +
+          "用 list_curation 再看一次，仍不一致就重传 stars:0";
+      }
+      return out;
+    }
+    case "list_curation": {
+      // D5：这是第 17 个工具，也是 16 个工具里唯一缺的那类能力 —— 整理数据只读。
+      // `rate_font` 以前写完没有任何回读手段，Agent 想确认「打上了吗」只能再打一次。
+      const full = parseBool(args.full, "full", false);
+      const data = await call("GET", "/curation");
+      return projectCuration(data, { full });
     }
     case "fonts_by_license": {
       const license = parseLicense(args.license);
