@@ -2,6 +2,15 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · 2.8.8 发版：私有仓 + 公开仓 + tag/release（用户 19:0x 指示）
+
+- **私有仓** `FontManager-Private`：`main` `961dab1 → 1ea048a`（2.8.8 全量 27 文件）；顺带把另一张卡（`2026-11-30-optimization-recommendations`，仅文档）单独提交 `101524a`，两卡分开、互不覆盖。
+- **公开仓** `FontManager`：`public` 分支按白名单从 `main` 取 23 个文件 → `86b3b4b → 0da8359`（`fix(registry): stop orphaned font-"(2)" entries + repair tool (2.8.8)`）。上传前 §5 三项检查全过：黑名单 grep 无输出（治理文件 0）、`87557`/`E:/` 本机路径 0 命中、`git diff --name-only origin/main..public` 23 文件全是白名单；推后复核远端根目录无 `AGENTS.md`/`STATE.md`/`CHANGELOG-agent.md`/`scripts`/`.spec`，`docs/` 只有 PLUGINS/TRANSLATING/多软件共用插件库三份。
+- **tag / release**：`v2.8.8` 打在**公开提交** `0da8359`（两仓 tag 同一提交），push tag 触发 `release.yml` → run `46406313558` **success**（19m44s），5 个资产（nsis exe 9,874,089 B / msi / node-runtime / python-runtime / runtime-meta）；同期 `CI (Windows)` run `46406280566` **success**。
+- **发版前置**：`README.md` 中英两处「What's new / 最近更新」+ 版本徽章补到 2.8.8（2.8.6 的教训：只改五处版本号会被 `release.yml` 判红），并把 `README.md` 补进任务卡写入范围（M1 才认）。
+- **M15/M1/spec 复跑**：`slow`（S1/S3/S4/S5/S6/S7，27 文件 1737 行）；`check-scope` `通过：27 个改动文件全部在写入范围内`；`check-spec` 五条全过（人签 IIEOzo、过期 2026-12-31、承重墙 17 条触及 2 条）。卡 §2/§3 已按原始输出补齐。
+- **踩到的坑**：工作区里压着另一张卡的 2 个未跟踪文档时，`check-scope` 会把它们判成本卡越界（整体打回）—— 先按各自卡片分开提交，再跑本卡 M1。
+
 ## 2026-11-30 · 2.8.8「启动卡死」归因：沙箱假阳性（非回归）→ 重打包 + 重装
 
 **结论**：卡死不在产品侧，是**从 Agent 工具 shell 启动**才出现的假阳性。证据链三条：① `fontmanager.exe.orig-2.8.6`（同日 18:11 构建、用户当时可用）同机同数据目录照样卡在 `data_root=` 一行、同样 7 线程 / CPU 0.11s / 无窗口；② 另一款 Tauri 应用 `D:\AssetManager\assetmanager.exe` 从同一 shell 启动同样是「有 browser + gpu + 2 个 utility、**没有 renderer**」；③ 同一个 2.8.8 二进制改用 `explorer.exe` 拉起（进程脱离工具 shell 的 Job）→ startup 全绿：`[splash] 启动页已关闭`（启动后 4.14s）、主界面正常。

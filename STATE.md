@@ -33,9 +33,10 @@
 
 ## 待办
 
-1. `git` 提交仍未做（26 文件改动全在工作区），私有 main 本地提交即可、**不 push**（用户明示）。
-2. 任务卡 `docs/agents/cards/2026-11-30-registry-repair-288.md` §2/§3 收口记录仍待补写。
+1. ~~git 提交~~ → 已提交并推送：私有仓 `main` `1ea048a`（另 `101524a` 是优化建议文档那张卡），公开仓 `main` `0da8359`，tag `v2.8.8` → release run `46406313558` success。
+2. ~~任务卡 §2/§3 收口记录~~ → 已按原始输出补齐（slow 判级 + 12 条门禁 + 版本/安装核对 + P0 归因）。
 3. 启动卡死的诊断判据已进 `CHANGELOG-agent.md`，后续同类现象先做「explorer 复验」再判回归。
+4. 下一张卡候选：`docs/FontManager-optimization-recommendations-2026-11-30.md` 里的建议（按各自任务卡走完整门禁）。
 
 ## 上下文健康度
 
