@@ -13,15 +13,18 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BlinkCaretInput } from "../design/primitives/BlinkCaretInput.tsx";
 import { holdBlurGuard, panelApi, probePluginDir } from "./api.ts";
 import { useGithubAuth } from "./auth.ts";
 import {
-  ALLOWED_EXTS,
+  DENIED_EXTS,
   MAX_NAME,
   canMaintain,
+  createUploadGate,
   deletePluginsDirect,
+  ForkBehindError,
+  forkHeadSha,
   GhError,
   PERMS,
   pickedFromApp,
@@ -29,12 +32,14 @@ import {
   readManifest,
   requestTakedown,
   uploadPlugins,
+  UploadConflictError,
   UploadMessage,
   validatePlugin,
   type PickedFile,
   type PluginForm,
   type UploadItem,
   type UploadPhase,
+  type UploadGate,
 } from "./upload.ts";
 import {
   addTakedown,
@@ -71,6 +76,16 @@ const EMPTY_FORM: PluginForm = {
   lang: "zh-CN",
   minAppVersion: "",
 };
+
+/**
+ * fork 同步的等待节奏：3 秒问一次，最多 40 次（2 分钟）。
+ *
+ * 为什么要等：这一步发生在**浏览器里**（GitHub 自己的 Sync fork），软件只能在旁边看。
+ * 2 分钟是"去点一下再切回来"的合理上限；超时就停止轮询（省请求），但引导条留着，
+ * 用户随时可以再点上传。
+ */
+const FORK_SYNC_POLL_MS = 3_000;
+const FORK_SYNC_MAX_POLLS = 40;
 
 /** 目录里没有 plugin.json 时，靠后缀猜一个入口（只有一个候选才敢猜） */
 function guessEntry(files: PickedFile[]): string {
@@ -152,6 +167,29 @@ export function UploadDialog({
    * 「已提交」行，人不离开这个面板就能继续看/继续传。
    */
   const [banner, setBanner] = useState<{ prUrl: string; prNumber: number } | null>(null);
+  /**
+   * fork 落后（`ForkBehindError`）时的一步引导。
+   *
+   * 存的是"同步目标"而不是一句错误话：`upstreamSha` 用来判断用户什么时候同步完了
+   * （见下面盯 fork head 的 effect），`syncUrl` 给按钮用。`reason` 只影响措辞细节
+   * （落后 / 分叉），两条路的操作完全一样。
+   */
+  const [forkBlock, setForkBlock] = useState<{
+    upstreamSha: string;
+    syncUrl: string;
+    reason: "behind" | "diverged";
+  } | null>(null);
+  /** 等了两分钟还没同步好：停止轮询，把"等你同步"那句撤掉（按钮与原因留着） */
+  const [forkTimeout, setForkTimeout] = useState(false);
+  /**
+   * PR 已开但 GitHub 判冲突（`UploadConflictError`）。
+   *
+   * 与 `forkBlock` 的区别：这次**PR 真的开出来了**，只是合不了。所以出口是
+   * "再传一次 / 打开这个 PR"，不是"去同步 fork"。
+   */
+  const [conflict, setConflict] = useState<{ prUrl: string; prNumber: number } | null>(null);
+  /** 自动续跑的触发器：fork 对齐的那一刻写一个时间戳，下面那个 effect 看到就重跑上传 */
+  const [resumeAt, setResumeAt] = useState(0);
   /** 正在下架的目录（按钮显示 loading、其余禁用） */
   const [deleting, setDeleting] = useState<string | null>(null);
   /**
@@ -678,6 +716,9 @@ export function UploadDialog({
     );
   };
 
+  /** 上传闸门（同步布尔量，理由见 `submit` 内的注释）：同一时刻只允许一次上传在飞 */
+  const gateRef = useRef<UploadGate | null>(null);
+
   const submit = useCallback(async () => {
     if (!token || !login) {
       setAccountError(t("uploadNeedAccount"));
@@ -685,8 +726,23 @@ export function UploadDialog({
     }
     setAccountError(null);
     if (!agreed || !ready) return;
+    /**
+     * 连点 / 续跑撞车闸门（2026-11-28 QA 对抗回归实测复现）。
+     *
+     * 只靠 `busy`（`phase !== null`）不行：那是 state，要等下一帧才让按钮变灰；
+     * 同一帧里「用户手工点上传」与「fork 同步完成的自动续跑」都会进到这里，
+     * 两次 `uploadPlugins` 各开一个同内容 PR —— 合掉一个，另一个变 dirty，缺陷 1 复形。
+     * ref 是同步的，所以门用 ref 关。
+     */
+    const gate = gateRef.current ?? createUploadGate();
+    gateRef.current = gate;
+    if (!gate.enter()) return;
     setError(null);
     setBanner(null);
+    // 上一轮的引导 / 冲突都收起来：这次是全新的一轮，界面不该同时挂着两条结论
+    setForkBlock(null);
+    setForkTimeout(false);
+    setConflict(null);
     setPhase("fork");
     setProgress(null);
     const batch = pending;
@@ -733,9 +789,18 @@ export function UploadDialog({
       );
       setBanner({ prUrl: out.prUrl, prNumber: out.prNumber });
     } catch (e) {
-      // UploadMessage 自带 i18n key（还没选插件 / fork 没就绪）—— 直接翻，别再包一层
-      if (e instanceof UploadMessage) setError(t(e.key));
-      else if (e instanceof GhError) {
+      // fork 落后：这次**什么都没上传**（没建 blob / 分支 / PR），所以不是"失败"而是
+      // "还差一步"。给原因 + 一个按钮，然后盯 fork head 自动续跑（见下面的 effect）。
+      if (e instanceof ForkBehindError) {
+        setForkBlock({ upstreamSha: e.upstreamSha, syncUrl: e.syncUrl, reason: e.reason });
+        setForkTimeout(false);
+      } else if (e instanceof UploadConflictError) {
+        // PR 已经开出来了：明说冲突 + 两个出口，别让人对着"等待冲突解决"发呆
+        setConflict({ prUrl: e.prUrl, prNumber: e.prNumber });
+      } else if (e instanceof UploadMessage) {
+        // UploadMessage 自带 i18n key（还没选插件 / fork 没就绪）—— 直接翻，别再包一层
+        setError(t(e.key));
+      } else if (e instanceof GhError) {
         if (e.status === 401) setError(t("uploadTokenInvalid"));
         else if (e.status === 403 || e.status === 429) setError(t("uploadRateLimited"));
         else setError(`${t("uploadFail")} — ${e.apiMessage}`);
@@ -743,10 +808,70 @@ export function UploadDialog({
         setError(`${t("uploadFail")} — ${String((e as Error).message)}`);
       }
     } finally {
+      // 门一定要开：抛异常也不开的话，一次失败就让上传永远被自己挡住
+      gate.leave();
       setPhase(null);
       setProgress(null);
     }
   }, [agreed, author, login, pending, ready, t, token]);
+
+  /**
+   * fork 落后时的自动续跑：盯 fork 的 head，一旦对齐上游就重跑上传。
+   *
+   * 为什么非要轮询：用户这一步是在**浏览器**里点的（GitHub 的 Sync fork），
+   * 回来后他不一定知道"还要不要再点一次上传"。3 秒一次、最多 2 分钟，代价是几十次
+   * 公开读，换来的是"只点一次 Sync fork，剩下的它自己做完"。
+   *
+   * `openUrl` 自带 60 秒失焦守位（见 `panelApi.openUrl`）：面板失焦即藏，
+   * 而这次的失焦是软件自己开的浏览器造成的，不能被当成"用户走了"。
+   */
+  useEffect(() => {
+    if (!forkBlock || !token || !login) return;
+    const target = forkBlock.upstreamSha;
+    let alive = true;
+    let timer = 0;
+    let polls = 0;
+    const tick = async () => {
+      let head: string | null = null;
+      try {
+        head = await forkHeadSha(token, login);
+      } catch {
+        // 网络抖动（用户可能正在浏览器里操作）：当成"还没同步好"，下一轮继续问
+        head = null;
+      }
+      if (!alive) return;
+      if (head !== null && head === target) {
+        setForkBlock(null);
+        setResumeAt(Date.now());
+        return;
+      }
+      polls += 1;
+      if (polls >= FORK_SYNC_MAX_POLLS) {
+        // 超时只是停止轮询：原因和按钮都留着，用户随时可以再点上传
+        setForkTimeout(true);
+        return;
+      }
+      timer = window.setTimeout(() => void tick(), FORK_SYNC_POLL_MS);
+    };
+    timer = window.setTimeout(() => void tick(), FORK_SYNC_POLL_MS);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [forkBlock, login, token]);
+
+  /**
+   * 真正执行续跑。
+   *
+   * 用 ref 记录"这个时间戳已经消费过"：`submit` 的身份会随 pending / agreed 变化，
+   * 直接把它塞进依赖的话，用户改一下表单就会被重复提交一次。
+   */
+  const resumedAt = useRef(0);
+  useEffect(() => {
+    if (resumeAt === 0 || resumedAt.current === resumeAt) return;
+    resumedAt.current = resumeAt;
+    void submit();
+  }, [resumeAt, submit]);
 
   const phaseText = useMemo(() => {
     if (phase === "fork") return t("uploadPhaseFork");
@@ -827,6 +952,85 @@ export function UploadDialog({
               <button
                 className="ws-banner-close"
                 onClick={() => setBanner(null)}
+                aria-label={t("uploadClose")}
+              >
+                <X size={13} strokeWidth={2} />
+              </button>
+            </motion.div>
+          )}
+
+          {/* fork 落后：**一步**引导，不是错误。
+              不说"同步失败"—— 那对用户没有意义；说的是"去点一次 Sync fork，回来我接着做"，
+              然后由上面那个 effect 盯 fork 的 head 自动续跑上传。 */}
+          {forkBlock && (
+            <motion.div
+              className="ws-up-banner"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={springSoft}
+            >
+              <span className="ws-up-banner-icon">
+                <AlertTriangle size={13} strokeWidth={2.4} />
+              </span>
+              <div className="ws-up-banner-text">
+                <strong>{t("uploadForkBehind")}</strong>
+                <div className="ws-up-banner-note">{t("uploadForkBehindHint")}</div>
+                {!forkTimeout && (
+                  <div className="ws-up-banner-note ws-up-device-wait">
+                    <LoaderCircle size={12} className="ws-spin" />
+                    {t("uploadForkSynced")}
+                  </div>
+                )}
+              </div>
+              <button
+                className="ws-linkbtn ws-up-banner-link"
+                onClick={() => void panelApi.openUrl(forkBlock.syncUrl)}
+              >
+                {t("uploadForkOpen")}
+              </button>
+              <button
+                className="ws-banner-close"
+                onClick={() => setForkBlock(null)}
+                aria-label={t("uploadClose")}
+              >
+                <X size={13} strokeWidth={2} />
+              </button>
+            </motion.div>
+          )}
+
+          {/* PR 已开但 GitHub 判它冲突：两个确定的出口（再传一次 / 打开 PR）。
+              PR 故意不自动关闭 —— 关掉就把证据和讨论一起丢了；重传会以最新 main 为基
+              重建 tree，这才是真正能解开冲突的动作。 */}
+          {conflict && (
+            <motion.div
+              className="ws-up-banner"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={springSoft}
+            >
+              <span className="ws-up-banner-icon">
+                <AlertTriangle size={13} strokeWidth={2.4} />
+              </span>
+              <div className="ws-up-banner-text">
+                <strong>{t("uploadConflict")}</strong>
+                <div className="ws-up-banner-note">#{conflict.prNumber}</div>
+              </div>
+              <button
+                className="ws-linkbtn ws-up-banner-link"
+                onClick={() => void submit()}
+                disabled={busy}
+              >
+                {t("uploadSubmit", { count: pending.length })}
+              </button>
+              <button
+                className="ws-linkbtn ws-up-banner-link"
+                onClick={() => void panelApi.openUrl(conflict.prUrl)}
+              >
+                {t("uploadOpenPr")}
+              </button>
+              <button
+                className="ws-banner-close"
+                onClick={() => setConflict(null)}
                 aria-label={t("uploadClose")}
               >
                 <X size={13} strokeWidth={2} />
@@ -1288,10 +1492,10 @@ export function UploadDialog({
                     <li
                       key={n}
                       className={`ws-up-issue ws-up-issue-${i.level === "error" ? "err" : "warn"}`}
-                      // 报的是后缀，就把白名单后缀列出来（悬停）
+                      // 报的是后缀，就说明「按后缀收不收」的规则（悬停）
                       title={
                         i.key === "uploadErrExt"
-                          ? t("uploadAllowedExt", { exts: ALLOWED_EXTS.join(" ") })
+                          ? t("uploadRefusedExt", { exts: DENIED_EXTS.join(" ") })
                           : undefined
                       }
                     >

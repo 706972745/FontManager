@@ -55,22 +55,21 @@ export const PERMS = [
 ] as const;
 
 /**
- * registry 收的文件后缀。**顺序就是提示里列出来的顺序** ——
- * 报「类型不在白名单」时把它塞进 `uploadAllowedExt` 给用户看，
- * 别让人自己回去翻文档。
+ * registry **拒绝**的随包文件后缀（2026-11-30 起由白名单改成拒绝名单）。
+ *
+ * 为什么反过来：主程序插件系统对插件目录里的文件类型没有任何限制 —— 只读 `plugin.json`，
+ * 入口由清单决定（`interpreter_kind`：py→python、js/mjs/cjs→node、其余→exe），别的文件
+ * 想放什么放什么。白名单却一路追着用户跑：Python 插件带 `.pyd`、带本地数据的带 `.db`、
+ * 跑过一次就多出 `.pyc` —— 一样样都被挡在「类型不在白名单里」，**本机能跑的插件传不进来**。
+ * `.exe` 早在 2026-11-25 就允许了，再拿「怕带可执行文件」拦数据文件只剩误伤。
+ *
+ * 现在任意后缀（含无后缀）都能传，只拒这六类：插件目录里没有正当用途，且双击即执行/改系统。
+ * 兜底是「files 逐条登记」+ 维护者合并前的人工审核，不是后缀。
+ * 口径与 registry 的 `validate_plugins.py` 的 `DENIED_EXT` 必须逐字一致。
  */
-export const ALLOWED_EXTS: readonly string[] = [
-  ".py", ".js", ".mjs", ".cjs", ".ts",
-  // 原生插件：主程序 `runtime: "exe"` 直接起进程，与脚本插件同一套 stdio 协议
-  ".exe", ".dll",
-  ".json", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".cfg",
-  ".md", ".txt", ".csv", ".tsv",
-  ".html", ".htm", ".css", ".svg",
-  ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico",
-  ".woff", ".woff2", ".ttf", ".otf",
-];
-const ALLOWED_EXT = new Set(ALLOWED_EXTS);
-/** 入口后缀：.py/.js 走解释器，.exe 是原生插件（runtime 留空即可） */
+export const DENIED_EXTS: readonly string[] = [".lnk", ".pif", ".scr", ".com", ".msi", ".reg"];
+const DENIED_EXT = new Set(DENIED_EXTS);
+/** 入口后缀：.py 走 Python、.js/.mjs/.cjs 走 Node、.exe 是原生插件（与 Rust `interpreter_kind` 同口径） */
 const ENTRY_EXT = new Set([".py", ".js", ".mjs", ".cjs", ".exe"]);
 
 /** 一个待上传的文件（path 相对插件根，不含顶层目录名） */
@@ -231,7 +230,7 @@ export function validatePlugin(form: PluginForm, files: PickedFile[]): Issue[] {
   for (const f of files) {
     if (!safeRelPath(f.path)) err("uploadErrPathUnsafe", { path: f.path });
     const ext = extOf(f.path);
-    if (!ALLOWED_EXT.has(ext)) err("uploadErrExt", { path: f.path, ext: ext || "(none)" });
+    if (DENIED_EXT.has(ext)) err("uploadErrExt", { path: f.path, ext });
     if (f.size > MAX_FILE_BYTES) err("uploadErrFileSize", { path: f.path, max: 10 });
     total += f.size;
   }
@@ -309,6 +308,94 @@ export class UploadMessage extends Error {
   }
 }
 
+/**
+ * 上传闸门：同一时刻只允许**一次**上传在飞。
+ *
+ * 为什么不能只靠按钮的 `disabled`（那是 state，`phase !== null` 要等下一帧才生效）：
+ * 同一帧里「用户从浏览器同步回来点了上传」与「fork 对齐后的自动续跑」都可能走到
+ * `uploadPlugins`，于是**两个内容相同的 PR 同时被开出来** —— 合掉一个，另一个立刻
+ * `mergeable_state: dirty`，正是缺陷 1 的复形（QA 2026-11-28 用并发实测复现：
+ * `POST /pulls` 两次、`POST /git/refs` 两次）。
+ *
+ * 所以门必须由**同步**的布尔量关，而不是渲染状态。放进 `finally` 里开，
+ * 抛异常也要开（否则一次失败就让上传永远被自己挡住）。
+ */
+export interface UploadGate {
+  /** 抢门：`false` = 已经有一次在上传，本次应当直接放弃 */
+  enter(): boolean;
+  /** 放门：必须在 `finally` 里调用 */
+  leave(): void;
+}
+
+export function createUploadGate(): UploadGate {
+  let busy = false;
+  return {
+    enter: () => {
+      if (busy) return false;
+      busy = true;
+      return true;
+    },
+    leave: () => {
+      busy = false;
+    },
+  };
+}
+
+/**
+ * 「你的 fork 落后，而本软件没有权限替你同步」。
+ *
+ * 这是**可恢复**的失败，不是故障：用户自己的浏览器里 GitHub 有原生的 Sync fork，
+ * 走的是他的登录态，与我们令牌的能力无关。所以这里不假装成功（1.4.6 两次失败的
+ * 共同点就是「同步失败 → 回落到旧树继续造 PR」），而是把这一步交回浏览器：
+ * 界面拿 `syncUrl` 开一个按钮，并盯 fork 的 head 自动续跑上传。
+ *
+ * `message` 里只放 i18n 键：面板有九套语言，中文句子不能硬编码在异常里。
+ */
+export class ForkBehindError extends Error {
+  /** 落后（fork 是上游的真子集）还是分叉（fork 上还有上游没有的提交） */
+  readonly reason: "behind" | "diverged";
+  /** 同步尝试**之后** fork main 的 sha：界面用它判断「用户点完 Sync fork 了没有」 */
+  readonly forkSha: string;
+  readonly upstreamSha: string;
+  /** 用户 fork 的网页地址（那页有 GitHub 自己的 Sync fork / Discard commits） */
+  readonly syncUrl: string;
+
+  constructor(info: {
+    reason: "behind" | "diverged";
+    forkSha: string;
+    upstreamSha: string;
+    syncUrl: string;
+  }) {
+    super("uploadForkBehind");
+    this.name = "ForkBehindError";
+    this.reason = info.reason;
+    this.forkSha = info.forkSha;
+    this.upstreamSha = info.upstreamSha;
+    this.syncUrl = info.syncUrl;
+  }
+}
+
+/**
+ * 「PR 已经开出来了，但 GitHub 判它和上游有冲突」。
+ *
+ * 与 `ForkBehindError` 的区别：那个是**没开 PR**（本次不上传），这个是**PR 已在**、
+ * 只是合不了。PR 故意不自动关闭 —— 关掉就把证据和讨论一起丢了；界面的出口是
+ * 「再传一次」（新 commit 会以最新 main 为基重建 tree）或「打开这个 PR」。
+ */
+export class UploadConflictError extends Error {
+  readonly prUrl: string;
+  readonly prNumber: number;
+  readonly branch: string;
+
+  constructor(prUrl: string, prNumber: number, branch: string) {
+    super("uploadConflict");
+    this.name = "UploadConflictError";
+    this.prUrl = prUrl;
+    this.prNumber = prNumber;
+    this.branch = branch;
+  }
+}
+
 export interface WhoAmI {
   login: string;
 }
@@ -350,109 +437,151 @@ export interface UploadArgs {
   onPhase: (phase: UploadPhase, done?: number, total?: number) => void;
 }
 
-/** fork 上的提交基准：`sha` 是新提交的 parent，`tree` 是新 tree 的 base */
-interface ForkBase {
-  sha: string;
-  tree: string;
-  /** fork 的 main 是否已与上游一致（不一致时下架不能用：目标文件在 fork 里可能还不存在） */
-  current: boolean;
+/**
+ * fork 与上游「对齐」的结果 —— **结构化返回，不再永远给一个能用的 base**。
+ *
+ * 为什么要这个类型：以前这里保证"总能拿到一个 base"，最坏情况是回落到 fork 的旧树，
+ * 于是**注定冲突的 PR 照样被开出来**，用户看到的是"PR 开了、然后永远等"。
+ * 现在同步不成就没有 base，调用方必须把它翻译成用户能执行的一步。
+ */
+export type ForkSync =
+  | { ok: true; sha: string; tree: string; how: "current" | "merge-upstream" | "force" }
+  | { ok: false; reason: "behind" | "diverged"; forkSha: string; upstreamSha: string; syncUrl: string };
+
+/**
+ * 同步 fork 时 GitHub 会明确拒绝的四种状态。
+ *
+ * 403/404 = 令牌没有写 fork 的权限（404 是 GitHub 对 OAuth App 改 workflow 文件的标准回法）；
+ * 409 = fork 有独有提交（分叉）；422 = 缺 `workflow` scope 时上游与 fork 的
+ * `.github/workflows` 有差异。**这四种都是"我们做不了"，不是"重试能好"** ——
+ * 所以统一升级成 `{ok:false}` 交回界面，而不是吞掉继续。
+ */
+const FORK_SYNC_BLOCKED: readonly number[] = [403, 404, 409, 422];
+
+/** fork 不存在就建（首次上传时 GitHub 是异步创建的，建完要等它真的出现） */
+async function ensureFork(token: string, login: string): Promise<void> {
+  let mine = await ghOrNull<{ name: string }>(token, `/repos/${login}/${REPO}`);
+  if (mine) return;
+  await gh(token, `${UPSTREAM_API}/forks`, { method: "POST", body: "{}" });
+  for (let i = 0; i < 20; i++) {
+    await sleep(1500);
+    mine = await ghOrNull<{ name: string }>(token, `/repos/${login}/${REPO}`);
+    if (mine) return;
+  }
+  throw new UploadMessage("uploadErrFork");
 }
 
 /**
- * 准备 fork 上的提交基准（fork 不存在就先建）。
+ * 让 fork 的 main 对齐上游：三级台阶，每级都**复读确认**才敢说成功。
  *
- * 历史坑（2026-11-25 实测定位）：以前这里把 fork 的 main 直接 `PATCH` 到上游 sha。
- * 上游 main 里有 `.github/workflows/*`，令牌只有 `public_repo` 时 GitHub **拒绝**
- * 「OAuth App 创建/更新 workflow 文件」，而且回的是 **404 而不是 403** —— 界面就成了
- * 「上传失败 — Not Found」。fork 只要落后一次（别人传了插件、聚合脚本推了 index.json），
- * 之后所有下架/迭代都会失败，报错完全看不出原因。
+ * 为什么非对齐不可：上传分支的 base 是 fork 的 main，PR 是三方合并、以 merge-base 为基准。
+ * fork 一落后，上游改过的 `plugin.json` 与我们每次都重写的那份（`uploadedAt` 必然不同）
+ * 就 both-modified → `mergeable_state: "dirty"`，PR 永远合不了。
  *
- * 现在的口径：**不要求 fork 与上游一致**。
- * - 上传：以 fork 自己的 main 为 base 造 commit，PR 的三点 diff 按 merge-base 算，
- *   上游新增的文件不会混进来；
- * - 下架：走 `[takedown]` issue（见 `requestTakedown`），根本不碰 fork。
+ * 顺序（每级都可能被 GitHub 的政策拒掉，所以不能"发一个请求就当成了"）：
+ * ① 读 fork ref，已等于上游 → `current`（常态，一个请求就收工）
+ * ② `merge-upstream`（官方同步）→ 复读，等于上游 → `merge-upstream`
+ * ③ `PATCH ref {force:true}` → 成功 → `force`
+ * ④ 全失败 → `{ok:false}`，带上 fork/上游两个 sha 与 syncUrl 回去
  *
- * `merge-upstream` 只是「顺手让 fork 别太旧」的优化：令牌缺 workflow scope 时它必然
- * 失败（422），失败就跳过 —— 绝不因为同步不上就让上传失败。
+ * **不允许**在第 ④ 步之后自己编一个 base：那正是 1.4.6 反复踩的坑 —— 同步失败后
+ * 回落旧树继续造 commit，注释里自己都承认"这个 PR 大概是冲突的"，却照样开出来。
+ * fork 只是用户账号下的镜像、用户从不在上面开发，
+ * 所以 force 在这里语义是安全的 —— 前提是 GitHub 肯让我们动，它经常不肯。
+ */
+async function syncFork(
+  token: string,
+  login: string,
+  upSha: string,
+  upTree: string,
+): Promise<ForkSync> {
+  const forkApi = `/repos/${login}/${REPO}`;
+  const syncUrl = `https://github.com/${login}/${REPO}`;
+  const readRef = () =>
+    ghOrNull<{ object: { sha: string } }>(token, `${forkApi}/git/ref/heads/main`);
+
+  // ① 已对齐；或 fork 里还没有 main（首次上传）→ 按上游 sha 建一条，天然对齐
+  let ref = await readRef();
+  if (!ref) {
+    await gh(token, `${forkApi}/git/refs`, {
+      method: "POST",
+      body: JSON.stringify({ ref: "refs/heads/main", sha: upSha }),
+    });
+    return { ok: true, sha: upSha, tree: upTree, how: "current" };
+  }
+  if (ref.object.sha === upSha) return { ok: true, sha: upSha, tree: upTree, how: "current" };
+
+  // ② 官方同步。409 = fork 有自己的提交（分叉）；其余三种是权限/政策。
+  //    这个状态只影响 `reason` 的措辞 —— 三条出路的按钮是同一个。
+  let diverged = false;
+  try {
+    await gh(token, `${forkApi}/merge-upstream`, {
+      method: "POST",
+      body: JSON.stringify({ branch: "main" }),
+    });
+  } catch (e) {
+    if (!(e instanceof GhError && FORK_SYNC_BLOCKED.includes(e.status))) throw e;
+    diverged = e.status === 409;
+  }
+  ref = await readRef();
+  if (ref && ref.object.sha === upSha) {
+    return { ok: true, sha: upSha, tree: upTree, how: "merge-upstream" };
+  }
+
+  // ③ 强制对齐：fork 上的"独有提交"都是旧版面板留下的残渣，丢掉它们正是消除冲突的前提
+  try {
+    await gh(token, `${forkApi}/git/refs/heads/main`, {
+      method: "PATCH",
+      body: JSON.stringify({ sha: upSha, force: true }),
+    });
+    return { ok: true, sha: upSha, tree: upTree, how: "force" };
+  } catch (e) {
+    if (!(e instanceof GhError && FORK_SYNC_BLOCKED.includes(e.status))) throw e;
+  }
+
+  // ④ 同步不了：把决定权交回用户（浏览器走他自己的登录态，与我们的令牌能力无关）
+  return {
+    ok: false,
+    reason: diverged ? "diverged" : "behind",
+    forkSha: ref?.object.sha ?? "",
+    upstreamSha: upSha,
+    syncUrl,
+  };
+}
+
+/**
+ * fork main 当前的 sha（没有 fork / 没有 main → null）。
+ *
+ * 上传弹窗靠它判断"用户在浏览器里点完 Sync fork 了没有"：一旦等于 upstreamSha 就
+ * 自动重跑上传，用户不需要回来再点一次"上传"。
+ */
+export async function forkHeadSha(token: string, login: string): Promise<string | null> {
+  const ref = await ghOrNull<{ object: { sha: string } }>(
+    token,
+    `/repos/${login}/${REPO}/git/ref/heads/main`,
+  );
+  return ref?.object.sha ?? null;
+}
+
+/**
+ * 「fork 准备好了吗」的**唯一**入口：建 fork（不存在时）+ 对齐上游（见 `syncFork`）。
+ *
+ * 为什么还要留这一层：上传路径只该有一个答案源。1.4.6 的两次事故都是从"这里没同步成，
+ * 那就在别处再兜一层"长出来的 —— 所以组合关系写死在一处，调用方拿到 `ok:false`
+ * 只能停手，没有第二个分支可以绕。
  */
 async function forkBase(
   token: string,
   login: string,
   upSha: string,
   upTree: string,
-): Promise<ForkBase> {
-  // ① fork 必须存在（首次上传时 GitHub 那边是异步创建的，建完要等它真的出现）
-  let mine = await ghOrNull<{ name: string }>(token, `/repos/${login}/${REPO}`);
-  if (!mine) {
-    await gh(token, `${UPSTREAM_API}/forks`, { method: "POST", body: "{}" });
-    for (let i = 0; i < 20; i++) {
-      await sleep(1500);
-      mine = await ghOrNull<{ name: string }>(token, `/repos/${login}/${REPO}`);
-      if (mine) break;
-    }
-    if (!mine) throw new UploadMessage("uploadErrFork");
-  }
-
-  // ② 读 fork 的 main。空 fork（还没有 main）→ 按上游 sha 建一条
-  const readRef = () =>
-    ghOrNull<{ object: { sha: string } }>(token, `/repos/${login}/${REPO}/git/ref/heads/main`);
-  let ref = await readRef();
-  if (!ref) {
-    await gh(token, `/repos/${login}/${REPO}/git/refs`, {
-      method: "POST",
-      body: JSON.stringify({ ref: "refs/heads/main", sha: upSha }),
-    });
-    return { sha: upSha, tree: upTree, current: true };
-  }
-  if (ref.object.sha === upSha) return { sha: upSha, tree: upTree, current: true };
-
-  // ③ 落后了：顺手试一次官方同步（成功就等于 fast-forward 到上游，PR 更干净）。
-  //    失败不是错误：409 = fork 有自己的提交；422 = 令牌缺 workflow scope。
-  try {
-    await gh(token, `/repos/${login}/${REPO}/merge-upstream`, {
-      method: "POST",
-      body: JSON.stringify({ branch: "main" }),
-    });
-    ref = await readRef();
-    if (ref && ref.object.sha === upSha) {
-      return { sha: upSha, tree: upTree, current: true };
-    }
-  } catch {
-    /* 见上：不只为了同步就让上传失败 */
-  }
-
-  // ③b 官方同步没追上（fork 分叉 409 / 令牌缺 workflow scope 422）时，
-  //    **强制把 fork main 对齐到上游最新**（2026-11-28 用户实测：fork 落后时上传
-  //    同一个插件，三方合并撞出 plugin.json 冲突，PR 直接挂死在「等待冲突解决」）。
-  //
-  //    为什么敢 force：fork 只是用户账号下的**镜像**，用户从不在 fork 上开发；
-  //    它上面的「独有提交」全部来自旧版面板的错误 force 留下的残渣 —— 丢掉它们
-  //    正是消除冲突的前提。fork main 对齐上游后，上传分支的 merge-base 就是
-  //    上游最新，三方合并退化为快进，不再有 both-modified 冲突。
-  //
-  //    失败面：OAuth 令牌缺 workflow scope 时，若上游与 fork 的 .github/workflows
-  //    有差异，GitHub 会拒（422）。捕住后按旧行为用 fork 旧树继续 —— PR 可能冲突，
-  //    但那是「同步被 GitHub 政策拦住」，不能静默吞掉假装成功。
-  try {
-    await gh(token, `/repos/${login}/${REPO}/git/refs/heads/main`, {
-      method: "PATCH",
-      body: JSON.stringify({ sha: upSha, force: true }),
-    });
-    return { sha: upSha, tree: upTree, current: true };
-  } catch (e) {
-    if (!(e instanceof GhError && [403, 404, 409, 422].includes(e.status))) throw e;
-  }
-
-  const sha = ref?.object.sha ?? upSha;
-  const commit = await gh<{ tree: { sha: string } }>(
-    token,
-    `/repos/${login}/${REPO}/git/commits/${sha}`,
-  );
-  return { sha, tree: commit.tree.sha, current: sha === upSha };
+): Promise<ForkSync> {
+  await ensureFork(token, login);
+  return syncFork(token, login, upSha, upTree);
 }
 
 /**
- * 走一遍完整上传：fork → 同步 main → 逐文件 blob → tree → commit → ref → PR。
+ * 走一遍完整上传：fork → 对齐 main → 逐文件 blob → tree → commit → ref → PR。
  *
  * 多个插件共用**一次**提交：tree 的 entries 按 `plugins/<id>__<author>/...` 铺开，
  * 一个 PR 里带上全部目录。为什么不一个插件一个 PR：GitHub 上连着开 5 个 PR
@@ -481,9 +610,21 @@ export async function uploadPlugins(args: UploadArgs): Promise<UploadResult> {
   );
   const upstreamTree = upCommit.tree.sha;
 
-  // ② 我的 fork：没有就建；能追上上游就先追上（见 forkBase 的注释）
+  // ② 我的 fork：没有就建，然后**必须**对齐上游才继续（见 syncFork 的注释）。
+  //    对齐失败一律抛 ForkBehindError —— 不建 blob、不建分支、不开 PR：
+  //    拿落后的 fork 当 base 造出来的 PR 必然 both-modified，开出来只会挂死。
   onPhase("fork");
-  const base = await forkBase(token, login, upstreamSha, upstreamTree);
+  const synced = await forkBase(token, login, upstreamSha, upstreamTree);
+  if (!synced.ok) {
+    throw new ForkBehindError({
+      reason: synced.reason,
+      forkSha: synced.forkSha,
+      upstreamSha: synced.upstreamSha,
+      syncUrl: synced.syncUrl,
+    });
+  }
+  const baseSha = synced.sha;
+  const baseTreeSha = synced.tree;
 
   // ④ 逐文件建 blob（大目录会慢，进度回给界面）
   //    每个插件都要额外写一份 plugin.json，所以总步数 = 文件数 + 插件数
@@ -540,9 +681,8 @@ export async function uploadPlugins(args: UploadArgs): Promise<UploadResult> {
 
   // ⑥ tree：一次铺开所有插件目录。base 用 **fork 的 main**（不是上游）：
   //    只有 fork 里真实存在的对象才能被新 commit 引用，拿上游 sha 造出来的 ref
-  //    在 fork 里会被 GitHub 判 404（见 forkBase 注释）。
-  //    fork 落后也不影响 PR 的可读性 —— GitHub 的三点 diff 以 merge-base 算，
-  //    上游新增的文件不会出现在「Files changed」里。
+  //    在 fork 里会被 GitHub 判 404。
+  //    fork 已经对齐上游（②的硬前置），所以这份 base 也就是上游最新。
   onPhase("commit");
 
   /**
@@ -552,8 +692,8 @@ export async function uploadPlugins(args: UploadArgs): Promise<UploadResult> {
    * 插件从 v1 到 v2 如果删掉了某个文件，直接上传的结果是「同名文件被盖掉 + 旧文件
    * 继续留在仓库里」，装到机器上就是新旧混合、清单与目录对不上。
    *
-   * 探测用 **fork 的 `base.sha`**（不是上游）：`base_tree` 就是 fork 的树，只有 fork 里
-   * 存在的目录才需要在同一棵树上删；fork 落后时，上游那些文件本来就不在这份树里。
+   * 探测用 **fork 的 head sha**：`base_tree` 就是 fork 的树，只有 fork 里存在的目录
+   * 才需要在同一棵树上删。
    *
    * 分两次请求而不是塞进同一个 `tree` 数组：同一请求里「删目录 + 加同路径文件」的
    * 处理顺序 GitHub 没有承诺。
@@ -562,16 +702,16 @@ export async function uploadPlugins(args: UploadArgs): Promise<UploadResult> {
   for (const d of dirs) {
     const found = await ghOrNull<unknown>(
       token,
-      `/repos/${login}/${REPO}/contents/plugins/${encodeURIComponent(d)}?ref=${base.sha}`,
+      `/repos/${login}/${REPO}/contents/plugins/${encodeURIComponent(d)}?ref=${baseSha}`,
     );
     if (found) existing.push(d);
   }
-  let baseTree = base.tree;
+  let baseTree = baseTreeSha;
   if (existing.length > 0) {
     const cleared = await gh<{ sha: string }>(token, `/repos/${login}/${REPO}/git/trees`, {
       method: "POST",
       body: JSON.stringify({
-        base_tree: base.tree,
+        base_tree: baseTreeSha,
         tree: existing.map((d) => ({
           path: `plugins/${d}`,
           mode: "040000",
@@ -588,6 +728,17 @@ export async function uploadPlugins(args: UploadArgs): Promise<UploadResult> {
     body: JSON.stringify({ base_tree: baseTree, tree: entries }),
   });
 
+  /**
+   * ⑥b 无变更预判 —— 必须在 `POST /git/refs` **之前**。
+   *
+   * fork 已对齐上游，于是新 tree 的 sha 就是"把这份内容放到当前 main 上"的完整结果：
+   * 它与上游 main 的 tree sha 相同，说明线上已经是这份内容，逐字节一致。
+   * 提前判掉有三个好处：① 用户得到的不是 422 "No commits between" 这种天书；
+   * ② fork 里不留一个没有任何提交的 `upload/*` 孤儿分支（旧实现是先建分支、
+   * 开 PR 被拒、分支留在那儿）；③ 少两次写请求。
+   */
+  if (tree.sha === upstreamTree) throw new UploadMessage("uploadErrNoChange");
+
   const title =
     items.length === 1
       ? `[upload] ${first.form.name} v${first.form.version} by ${login}`
@@ -597,7 +748,7 @@ export async function uploadPlugins(args: UploadArgs): Promise<UploadResult> {
     body: JSON.stringify({
       message: title,
       tree: tree.sha,
-      parents: [base.sha],
+      parents: [baseSha],
     }),
   });
 
@@ -616,6 +767,21 @@ export async function uploadPlugins(args: UploadArgs): Promise<UploadResult> {
     } else throw e;
   }
 
+  /**
+   * 失败收尾：把刚建的分支删掉。只在"PR 没开出来"的路径上调用 ——
+   * 分支留下就是个孤儿（fork 里越攒越多，用户也不知道那是什么），
+   * 但 PR 已经开出来时**绝不能删**：删 head 分支等于把 PR 关掉。
+   *
+   * 清理本身失败不改变结论：真正要告诉用户的是"为什么没传上去"。
+   */
+  const dropBranch = async (): Promise<void> => {
+    try {
+      await gh(token, `/repos/${login}/${REPO}/git/refs/heads/${branch}`, { method: "DELETE" });
+    } catch (e) {
+      if (!(e instanceof GhError && [404, 422].includes(e.status))) throw e;
+    }
+  };
+
   // ⑧ 开 PR（对上游）：多个插件仍是**一个** PR，正文里逐个列清
   onPhase("pr");
   let pr: { html_url: string; number: number };
@@ -630,16 +796,57 @@ export async function uploadPlugins(args: UploadArgs): Promise<UploadResult> {
       }),
     });
   } catch (e) {
-    // 覆盖上传时，如果新内容与线上**逐字节相同**，删掉再放回去的 commit 没有任何
-    // 变更，GitHub 会拒绝建 PR（422 "No commits between ..."）。这不是故障，
-    // 翻成人话让用户知道「内容一致、无需重新上传」。
+    await dropBranch();
+    // 兜底：⑥b 之后 tree 仍可能与线上一致（探测期间上游刚好合并了同一份内容），
+    // 那时 GitHub 会回 422 "No commits between ..." —— 与故障无关，翻成人话。
     if (e instanceof GhError && e.status === 422 && /no commits/i.test(e.apiMessage)) {
       throw new UploadMessage("uploadErrNoChange");
     }
     throw e;
   }
 
+  /**
+   * ⑨ 后置·冲突自查。`mergeable_state: "dirty"` 是 GitHub 说的"有冲突，等人解决"，
+   * 用户在这件事上完全无能为力 —— 所以不能让他对着"等待冲突解决"发呆。
+   *
+   * 判 `dirty` 才报冲突；`null`（异步还没算完）与 `unknown` 一律**不报**：
+   * 宁可不提示，也不能把正常的 PR 误报成冲突（Task 卡 §8 第 4 条）。
+   * PR 故意不自动关闭：关掉就把证据丢了，界面的出口是"再传一次"。
+   */
+  const mergeState = await pullMergeableState(token, pr.number);
+  if (mergeState === "dirty") {
+    throw new UploadConflictError(pr.html_url, pr.number, branch);
+  }
+
   return { prUrl: pr.html_url, prNumber: pr.number, branch };
+}
+
+/** 轮询次数 / 间隔：3 × 1.5s 覆盖 GitHub 算 mergeable 的常见时延（异步计算） */
+const MERGEABLE_TRIES = 3;
+const MERGEABLE_WAIT_MS = 1500;
+
+/**
+ * 取 PR 的 `mergeable_state`，最多问 3 次（第一次常常还是 null —— GitHub 是异步算的）。
+ *
+ * 查不到就当"不知道"：限流、网络抖动、或一直算不出来，都不能变成一次假冲突。
+ */
+async function pullMergeableState(token: string, number: number): Promise<string | null> {
+  for (let i = 0; i < MERGEABLE_TRIES; i++) {
+    if (i > 0) await sleep(MERGEABLE_WAIT_MS);
+    let data: { mergeable_state?: string | null } | null = null;
+    try {
+      data = await gh<{ mergeable_state?: string | null }>(
+        token,
+        `${UPSTREAM_API}/pulls/${number}`,
+      );
+    } catch (e) {
+      if (e instanceof GhError) return null;
+      throw e;
+    }
+    const state = data?.mergeable_state ?? null;
+    if (state && state !== "unknown") return state;
+  }
+  return null;
 }
 
 /**
