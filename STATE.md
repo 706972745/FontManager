@@ -9,9 +9,11 @@
 
 ## 现状
 
-- 本仓改动完成并过门禁；registry 仓（`Manager-Workshop`）改动已在本地完成并自测通过，**未推送**。
+- 本仓改动完成并过门禁，已推私有仓 `f6b3da8`、公开仓 `7834632`（`public→main`）。
+- registry 仓（`Manager-Workshop`）改动已在本地完成并自测通过（克隆在 `E:/Users/87557/文档/wordbuddy/软件迭代/_tmp/workshop-registry`），**未推送**。
 - 阻塞点：本机 PAT 只授权 FontManager 两仓。`git push` 到 `Manager-Workshop` → `Permission to 706972745/Manager-Workshop.git denied`；删 release 资产 → 403 `Resource not accessible by personal access token`。
 - 面板 1.4.8 已构建（177,163 B，sha256 `a0700f405908984549c66f427d8abb48ae79da01c9a6ee27a1e5628d01ac3dbc`），zip 待传 release `v1`，meta 待改。
+- 顺带发现：公开仓 `src/workshop/*` 长期停在 `8670ab8`（fork 同步 / 上传闸门等后续提交从未镜像），本次已随公开提交追上 main。
 
 ## 已完成
 
@@ -32,6 +34,6 @@
 
 ## 待办
 
-1. **给 PAT 加 `Manager-Workshop` 的 Contents: Read and write**，然后：① 推 registry 改动；② 传 `panel-fm.zip` 到 release `v1`（先删旧资产）；③ 改 `panel-fm-meta.json` 并推（`sync-panel-meta.yml` 会同步 meta 资产）。
-2. 推送本仓：`main` → 私有仓；公开仓走 `public` 分支（白名单：`src/workshop/*`、`docs/PLUGINS.md`、`docs/多软件共用插件库.md`、`tests/workshopUploadLang.test.ts`）。
+1. **给 PAT 加 `Manager-Workshop` 的 Contents: Read and write**，然后：① 推 registry 改动（本地克隆已改好）；② 传 `panel-fm.zip` 到 release `v1`（先删旧资产）；③ 改 `panel-fm-meta.json` 并推（`sync-panel-meta.yml` 会同步 meta 资产）。没有权限时用 `E:/Users/87557/文档/wordbuddy/软件迭代/_tmp/workshop-registry-upload-rules.patch` 手工打（`git apply`，含 3 文件）。
+2. ~~推送本仓~~ ✅ 私有 `f6b3da8`；公开 `7834632`（`public→main`，黑名单 0 命中）。
 3. 机器陷阱：`core.quotepath` 需为 `false`，否则 `check-scope.sh`（M1）把中文路径输出成八进制转义 → 误判越界（已在 `docs/多软件共用插件库.md` 这种中文名下实测踩到）。
