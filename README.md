@@ -46,7 +46,7 @@ and MCP when you want your tools to join in.
 
 ## 🆕 What's new
 
-**2.8.7 — Applying a snapshot no longer registers a duplicate of every same-named font copy in Windows (it used to add `Font Name (2)` entries for 100+ copies); font activation through the local API / MCP now shows up immediately when you query the list; the `allow dangerous operations` switch is written to `api.json` right away instead of after a restart; the MCP server finds the app in custom install locations without any environment variable, and plugins can now be listed, installed, enabled and uninstalled over MCP (11 → 16 tools)**
+**2.8.7 — Applying a snapshot no longer registers a duplicate of every same-named font copy in Windows (it used to add `Font Name (2)` entries for 100+ copies); font activation through the local API / MCP now shows up immediately when you query the list; the `allow dangerous operations` switch is written to `api.json` right away instead of after a restart; the MCP server finds the app in custom install locations without any environment variable, and plugins can now be listed, installed, enabled and uninstalled over MCP (11 → 16 tools). The MCP server script also gained a stricter uninstall gate, a `bundled` guard and a paginated `list_families` (MCP 1.4.0) — it's a standalone file, so pull the new `mcp/index.mjs` to get it**
 
 **2.8.6 — The quick panel's expand/collapse animation is rebuilt: it no longer resizes the OS window on every frame (the one thing a 165Hz display could never keep up with), so it stops stuttering and runs 45% faster — 180ms instead of 325ms; expansion now starts from 0px, and the one-frame "flash fully open" on expand is gone**
 
@@ -792,16 +792,26 @@ minted at enable time. **No FontManager change needed.** To see what you actuall
 }
 ```
 
-3. Done — the MCP server **finds `api.json` on its own** (it looks in
-   `%LOCALAPPDATA%\FontManager\data\`, then `%APPDATA%\FontManager\`) for port
-   and token, so resetting the token never breaks your config. If you installed
-   FontManager outside `%LOCALAPPDATA%`, point `ZFM_API_JSON` at the actual file —
-   the "Settings → Local API" error message prints the full path.
+3. Done — the MCP server **finds `api.json` on its own**, so resetting the token or
+   installing FontManager somewhere custom never breaks your config. It walks a
+   chain of candidates: `ZFM_API_JSON` (if set) → the registry's `InstallLocation`
+   → `%LOCALAPPDATA%\FontManager`, `%LOCALAPPDATA%\Programs`, `Program Files`,
+   `Program Files (x86)`, `%APPDATA%\FontManager` → `Desktop` / `Documents` /
+   `Downloads` / your user folder → `X:\FontManager` and
+   `X:\Users\<you>\Desktop\FontManager` on every drive. An `api.json` left behind
+   by a previous run (its `pid` is gone) is skipped instead of connecting to a dead
+   port. If nothing is found, the error lists every path it tried and why each one
+   failed.
    WorkBuddy: connector manager → custom MCP → paste → "Trust"; Claude Desktop and
    Cursor work the same way.
 
 Then just ask in conversation — "list my Noto fonts", "apply the work snapshot".
-All 10 tools are documented in **[mcp/README.md](mcp/README.md)**.
+**All 16 tools** (fonts, families, activation, snapshots, ratings, license
+buckets, plugins — list / install / enable / uninstall — and runtimes) are
+documented in **[mcp/README.md](mcp/README.md)**. Every list-style tool is slim by
+default (e.g. `list_families` returns 200 names + `total`, not the whole 88 KB
+table, and takes a `query` for "just tell me the exact name"); pass `full: true`
+when you really want everything.
 
 #### What can an agent actually do with it?
 
@@ -812,8 +822,8 @@ the imagination is the agent's own. A few things that genuinely work:
   chat and ask the agent to study the letterforms (serifs, weight, stroke endings…),
   then compare them against the fonts in your library — "do I already have the font
   in this image, and what is it called?" The agent can pull each candidate's file
-  path via `font_detail`, render real specimens from those files to verify, and
-  answer with evidence instead of a guess
+  path via `list_fonts{family}` (`full: true` if it wants every field), render real
+  specimens from those files to verify, and answer with evidence instead of a guess
 - **Heal missing fonts**: hand the agent the font list a document or design file
   needs — it tells you which ones your library lacks and activates the ones it has,
   no more digging through font menus one by one
@@ -1060,7 +1070,7 @@ The copyright notice is kept in [LICENSE](LICENSE), as the GPL requires.
 
 ## 🆕 最近更新
 
-**2.8.7 —— 应用快照不再把同名副本逐个注册进系统（旧版会给上百份副本各加一条「名字 (2)」）；通过本地 API / MCP 启停字体后，查询到的启用状态立刻刷新；「允许重大操作」开关切换后立刻写进 api.json，不用再重启软件；MCP 装在自定义目录也能自动找到程序、不用再设环境变量，插件可以直接用 MCP 列出 / 安装 / 启用 / 卸载（工具 11 → 16 个）**
+**2.8.7 —— 应用快照不再把同名副本逐个注册进系统（旧版会给上百份副本各加一条「名字 (2)」）；通过本地 API / MCP 启停字体后，查询到的启用状态立刻刷新；「允许重大操作」开关切换后立刻写进 api.json，不用再重启软件；MCP 装在自定义目录也能自动找到程序、不用再设环境变量，插件可以直接用 MCP 列出 / 安装 / 启用 / 卸载（工具 11 → 16 个）。MCP 脚本本身也升级到 1.4.0：卸载插件的确认闸门改成只认严格布尔、内置插件拒删、`list_families` 默认分页 —— 它是独立文件，想要这些改动请更新仓库里的 `mcp/index.mjs`**
 
 **2.8.6 —— 速览展开 / 收起动画重做：不再每帧改系统窗口尺寸（165Hz 屏上唯一跟不上的那件事），所以不再一卡一卡，而且快了 45%（325ms → 180ms）；展开从 0px 起，展开时「闪一下全展开」也修掉了**
 
@@ -1684,14 +1694,21 @@ curl.exe -X POST -H "Authorization: Bearer $($cfg.token)" -H "Content-Type: appl
 }
 ```
 
-3. 完事。MCP 服务器**自己找** `api.json`（先看 `%LOCALAPPDATA%\FontManager\data\`，
-   再看 `%APPDATA%\FontManager\`）拿端口和令牌，重置令牌也不用改配置。
-   如果你把 FontManager 装在了 `%LOCALAPPDATA%` 以外的地方，用 `ZFM_API_JSON`
-   指向实际的 api.json —— 「设置 → 本地 API」的报错文案里会打印它的完整路径。WorkBuddy：连接器管理 → 自定义 MCP → 粘贴配置 → 点「信任」；
+3. 完事。MCP 服务器**自己找** `api.json`，所以重置令牌、把程序装到自定义目录都不影响配置。
+   它按一条链子试：`ZFM_API_JSON`（设了就先看它）→ 注册表的 `InstallLocation` →
+   `%LOCALAPPDATA%\FontManager`、`%LOCALAPPDATA%\Programs`、`Program Files`、
+   `Program Files (x86)`、`%APPDATA%\FontManager` → 桌面 / 文档 / 下载 / 用户目录 →
+   每个盘符下的 `X:\FontManager` 与 `X:\Users\<你>\Desktop\FontManager`。
+   上次运行留下、进程已退出的 `api.json` 会被跳过，不会去连一个死端口；
+   全都找不到时，报错会列出试过的每个位置和各自失败的原因。
+   WorkBuddy：连接器管理 → 自定义 MCP → 粘贴配置 → 点「信任」；
    Claude Desktop / Cursor 同理。
 
 之后就可以在对话里说「列出我的思源字体」「应用快照 上班配置」——
-10 个工具详见 **[mcp/README.md](mcp/README.md)**。
+**16 个工具**（字体、字族、启停、快照、评分、按授权分类、插件——列出 / 安装 / 启用 / 卸载——
+以及运行时）详见 **[mcp/README.md](mcp/README.md)**。
+列表类工具默认都是瘦身口径：`list_families` 默认只回 200 个名字 + 总数（不是整张 88KB 的表），
+要找某个字族的准确名字传 `query` 就行；确实要全量再传 `full: true`。
 
 #### Agent + 字体库能玩出什么？
 
@@ -1701,8 +1718,8 @@ MCP 只交给 Agent 一套「查、启、停、记」的动词，剩下的想象
 - **以图搜字**：把一张海报、logo 或聊天截图丢进对话，让 Agent 看图里字形的特点
   （衬线、字重、笔画收尾……），再翻库里的字体逐个比对——
   「我库里有没有和这张图一样的字体？叫什么名字？」
-  Agent 能通过 `font_detail` 拿到字体文件路径，直接打开字体文件渲染样张核对后再下结论，
-  不靠猜
+  Agent 能通过 `list_fonts{family}` 拿到字体文件路径（要全部字段就加 `full: true`），
+  直接打开字体文件渲染样张核对后再下结论，不靠猜
 - **缺字自愈**：把设计稿或文档要用的字体清单发给 Agent——库里缺的它告诉你，
   库里有的直接帮你启用，省去一个个翻字体菜单
 - **规模化整理**：「给上周导入的字体全部打上“待审”标签」「把评分低于 3 星的字族都停用」

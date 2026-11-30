@@ -2,6 +2,31 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · MCP 第四轮：卸载确认闸门严格化 + `list_families` 瘦身收尾（slow 卡，S5 契约面）
+
+**来源**：同事第二轮实测（`spaces/2026_11_30_12-16-07/deliverables/fontmanager-mcp-r2-test-report.md`，91 条驱动 + 33 条单测全过）剩 3 条 P2（N1/N2/N3）+ 1 条代码阅读发现（O4，`bundled` 无守卫）。用户 14:18 指示「自己还原 bug → 修复 → 分配子智能体 → 修完再完整测一遍 → 上传公开仓并覆盖 README，版本号仍 2.8.7」。
+
+**主理人先隔离复现（假 API + 临时 `plugins/` 目录 + `ZFM_API_JSON`，不碰真实字体库）**：N1 `confirm:"yes"` → `ok:true` 且目录真删；N1b `confirm:1` 同；N2 返回键仅 `ok/id/removed/note`（`/停用|stopped/` 不命中，但服务端确收到 `enable=false`）；N4 `bundled:true` 照删；N3 真机 `87,959 B / 4215 条 / schema.properties=[]`。
+
+**修法（`mcp/index.mjs` 1.3.0 → 1.4.0）**
+
+- **N1**：`confirm` 不再复用 `parseBool`，改 `args.confirm !== true` 即拒（全服务唯一不可撤销操作，不能有宽容转换）；文案分「没传」/「传了非布尔」并各给下一步。
+- **N2**：返回体加 `stopped`，`note` 按「已先停用再删」/「本来就没启用」分岔；删目录失败文案同步分岔（此前无条件说「已停用」）。
+- **N4**：`bundled:true` 一律拒删，**判定放在路径守卫之前**。
+- **N3**：`list_families` 与 `list_fonts` 同口径 —— `query`（大小写无关子串）/ `limit`（默认=上限 200）/ `offset` / `full`，返回 `{total,families,hasMore,nextOffset,slim,note}`；**默认 87,959 B → 3,909 B（−95.6%）**，`full:true` 88,202 B（= 服务端裸响应 87,959 B + MCP 外层字段与 pretty-print）。
+- 顺手把 `asInt()` 加 `hint` 参数，`limit:0` / `limit:"abc"` / `offset:-1` / `stars:"x"` 四条文案补上「该怎么办」（此前只有 `limit:201` 那条有）。
+
+**测试**：单测 33 → **42 条**（N1/N2a/N2b/N4/N3a–N3e）。QA 独立重跑 + 两处最小回退（N1 换回 `parseBool`、N3a 默认改回 50）→ 两条变红（N1 一路走到 `GET /plugins` 空列表报错、N3a 200→50），恢复后 sha256 与原备份逐字节一致、42/42 绿。QA 另补一条工程师没覆盖的用例：「未启用插件 `confirm:true`」→ `stopped:false`、零次 enable、目录真删（证明正常路径没被严格化改坏）。
+
+**门禁**：G1 OK / G2 `✓ built in 6.58s` / G3 596-595-0-1 / G4 `Finished 9.04s`（13 warnings 既有）/ G5 `348 passed / 16 ignored` / G6 `FAIL 0 · WARN 2`（既有）/ G7 `on`；M6、M2-M3（未跟踪新文件 0）、M10 `81`、M11 `92 条 0 失效`、spec `通过`；M15 `slow`（S5 `mcp/index.mjs` + `mcp/README.md`、S7 7 文件/585 行；EXIT 1 = 慢通道语义）；M1 `通过：7 个改动文件全部在写入范围内`。
+
+**文档**：`mcp/README.md` 工具表/分页约定/瘦身体积表/`confirm` 与路径守卫段/参数校验表全量同步；根 `README.md` 中英 MCP 段落修三处过时（「10 tools」→ 16、服务发现只写两处 → 完整候选链 + 陈旧 `api.json` 跳过、`font_detail` 这个不存在的工具 → `list_fonts{family}`）；`CHANGELOG.md` 新增 `## [未发布]`（注明 MCP 脚本不随安装包分发、不进 `v2.8.7` tag）。
+
+**未做（有意）**：不动 `src-tauri/`（F1 license 覆盖率仍待服务端排期）；不给 `/fonts/families` 加服务端 `q/limit/offset`（仍每次拉 66KB 再裁，无进程内缓存）；不 bump 2.8.7 五处版本号、不重打 tag。
+
+**涉及文件**：`mcp/index.mjs`、`mcp/README.md`、`tests/mcpTools.test.ts`、`README.md`、`CHANGELOG.md`、`CHANGELOG-agent.md`、`STATE.md`、`.spec/mcp-fourth-round/spec.md`、`docs/agents/cards/2026-11-30-mcp-fourth-round.md`
+
+
 ## 2026-11-30 · 2.8.7 上传两仓 + 公开仓 release
 
 - 私有 `main` `df52fe5` → `7f1c42d`（含 `docs(release)` 与卡面留痕两条），tag `v2.8.7` 指 `df52fe5`。

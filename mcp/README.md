@@ -88,7 +88,7 @@
 |---|---|
 | `api_health` | 探活：版本、端口、字面/字族数、当前令牌的权限、重大操作是否开启 |
 | `list_fonts` | 查字体库：`query` / `family` / `license` / `limit` / `offset` / `full`。**默认瘦身**，`full:true` 才给原始字段 |
-| `list_families` | 全部字族名（去重）。想知道准确名字时先用它 |
+| `list_families` | 字族名（去重）：`query` / `limit` / `offset` / `full`。**默认只回 200 条并分页**（整表约 88KB / 4215 条）。想知道某个字族的准确名字用 `query` 定位，别翻页 |
 | `fonts_by_license` | 按版权分类列字族（free / paid / timelimited / unknown），自动翻页拉全量 |
 | `activate_fonts` | 启用字族（写注册表，立刻在别的软件里可用） |
 | `deactivate_fonts` | 停用字族（系统字体改不动，会跳过并在结果里说明） |
@@ -99,7 +99,7 @@
 | `rate_font` | 打 1~5 星（自动收进收藏），传 0 清除评分 |
 | `list_plugins` | 列出已装插件与启停 / 报错状态。**默认瘦身**（`id/name/version/enabled/bundled/interpreter/error/dir/menus`），`full:true` 才给原始全量数据；`query` 按 id / 名字过滤 |
 | `set_plugin_enabled` | 启用 / 停用插件（对应插件中心的开关）。`enabled` 省略 = 启用，显式 `false` = 停用。只是**停用**，插件仍留在磁盘上 |
-| `uninstall_plugin` | **彻底卸载**插件：先停用再删插件目录。必须 `confirm:true`，只删插件根目录下一层，见下面「`uninstall_plugin` 的 confirm 与路径守卫」 |
+| `uninstall_plugin` | **彻底卸载**插件：先停用再删插件目录。`confirm` 只认 JSON 布尔 `true`；内置插件（`bundled:true`）一律拒删；只删插件根目录下一层。返回体带 `stopped` 说明当时是否先停用过。见下面「`uninstall_plugin` 的 confirm 与路径守卫」 |
 | `install_plugin` | 从本地 zip 包安装或更新插件（`path` 必须是 `.zip` 绝对路径）。装的是正在运行的插件时会自动重启；装完**默认未启用**，返回体带 `hint` 说怎么开 |
 | `list_runtimes` | 插件运行时（Python / Node.js）的版本、体积、被谁占用；插件跑不起来时先看它 |
 
@@ -107,6 +107,10 @@
 
 - `list_fonts` 默认 `limit=50`，**上限 200**。超过会直接报错而不是静默截断 —— 一次 2000 条 ≈ 3.4MB，会把会话上下文撑爆。
 - 要更多就翻页：`limit=200&offset=200`。返回里若还有下一页，会带 `hasMore: true` 与 `nextOffset`。
+- `list_families` 默认 `limit=200`（默认值就是上限 200，取不到更多）：整表约 88KB / 4215 条
+  （`full:true` 实测 **88,202 B**，含 MCP 外层 `total`/`full`/`note` 三个字段；服务端原始响应是 87,959 B）。
+  返回体是 `{total, families, hasMore, nextOffset, slim, note}`，默认视图约 3.9KB。
+  要某个字族的准确名字请用 `query`（大小写无关子串匹配），**别靠翻页找**；确实要看全表才传 `full:true`。
 - `fonts_by_license` 自己翻页（页大小 2000，最多 20 页）；只有撞到安全上限时 `truncated` 才为 `true`，并附 `note` 说明拉到哪了。
 
 ### 瘦身约定：默认瘦，全量要显式要（`full: true`）
@@ -118,6 +122,7 @@ MCP 的返回体会被 Agent 整段读进上下文，而服务端几个接口的
 | 工具 | 默认（瘦） | `full: true` | 实测体积 |
 |---|---|---|---|
 | `list_fonts` | 每个字面只给 `id/family/style/weight/italic/active/path/postscriptName/deactivatable/source` | 服务端原始对象（含 `copyright`/`localizedNames`/`panose`/`previewPath`…） | 50 条：86.6KB → 17.8KB |
+| `list_families` | 只回 `limit` 条（默认 200）+ `total`/`hasMore`/`nextOffset`，`query` 先在 MCP 层过滤 | 全部字族名（不做投影，只是不分页） | 默认 3.9KB；`full:true` **88,202 B**（整表 4215 条） |
 | `list_snapshots` | `{name, createdAt, entries: <条目数>}` | 带每条的 `family/key/style/system` 明细 | 2 份快照：188KB → 0.5KB |
 | `take_snapshot` | `{ok, name, entries: <条目数>}` | 无（本工具不提供 full，要看全表用 `list_snapshots{full:true}`） | 全量快照一次：336KB → 约 0.3KB（按字段估算，没为量体积真去建快照） |
 | `list_plugins` | 9 个字段 + `menus` 按挂点分组只留短标签 | manifest 原始字段（`description` 单个上千字） | 单插件 2.9KB → 1.1KB |
@@ -143,18 +148,29 @@ MCP 的返回体会被 Agent 整段读进上下文，而服务端几个接口的
 `POST /plugins/install`、`GET /runtimes`），所以卸载只能在 MCP 层删目录。这是整个服务里
 唯一会 `rm -rf` 的地方，因此：
 
-- **必须 `confirm: true`** 才动手。不传 / 传 `false` / 传字符串 `"false"` 一律只报错，
-  连 `GET /plugins` 都不发。只是想停用请用 `set_plugin_enabled{enabled:false}`。
-- 流程固定：`GET /plugins` 查 id（查不到就报错并列出已有 id）→ 路径守卫 → 若还在启用
-  就先 `set_plugin_enabled{enabled:false}` → `fs.rmSync(dir, {recursive:true})`。
+- **`confirm` 只认 JSON 布尔 `true`**（严格全等，不做任何宽容转换）。缺省 / `false` / 字符串 `"true"` /
+  `"yes"` / 数字 `1` 一律只报错，连 `GET /plugins` 都不发（`calls` 为 0）。
+  1.3.0 及以前这里复用 `parseBool()`，于是 `confirm:"yes"`、`confirm:1`、`"true"` 都会被当成「同意」
+  并**真的把插件目录删掉**（实测 `ok:true`、目录消失）——「说句话确认一下」不能变成删库。
+  文案区分两种情形：「没传 `confirm`」与「`confirm` 只接受布尔 true，收到的是 …」，都给出下一步。
+- **内置插件（`bundled:true`）一律拒删**：它们随程序安装、由程序自己维护，删了升级也补不回来。
+  这条守卫在路径守卫**之前**判定（这类插件根本没资格走到「这个路径能不能删」），也没法靠给一个
+  合法路径绕过。文案会说清「只能 `set_plugin_enabled{id,enabled:false}` 停用，目录留着」。
+- 流程固定：`GET /plugins` 查 id（查不到就报错并列出已有 id）→ `bundled` 守卫 → 路径守卫 →
+  若还在启用就先 `set_plugin_enabled{enabled:false}` → `fs.rmSync(dir, {recursive:true})`。
   **先校验路径再停用**：路径不合法时不该把好好的插件停了却删不掉。
 - 路径守卫（任何一条不满足都拒删并说明原因，不做任何解析/兜底）：
   - `dir` 非空、是绝对路径；
   - 不含 `..`；
   - 父目录的 basename 必须等于 `plugins`（即只删 `…\FontManager\plugins\<一层>`）；
   - 父目录真实存在且是目录。
-- 删失败（文件被占用 / 没权限）会明确报「已停用但删目录失败」并给下一步，不会假装成功。
-- 成功后返回 `{ok, id, removed, note}`；插件中心可能仍显示它，重扫后消失。
+- 删失败（文件被占用 / 没权限）会明确报「已停用 / 未在运行，但删目录失败」并给下一步，不会假装成功。
+- 成功后返回 `{ok, id, stopped, removed, note}`：
+  - `stopped: true` = 插件当时**在运行**，已先发 `enable{enabled:false}` 再删目录，`note` 里写明
+    「该插件当时在运行，已先停用（enabled:false）再删除目录，进程随之退出」；
+  - `stopped: false` = 本来就没启用，没有额外停用动作，`note` 也照实说。
+    1.3.0 及以前停用是「静默发生」的，Agent 不知道自己刚停了一个正在跑的插件。
+- 插件中心可能仍显示它，重扫后消失；要重新装就再用 `install_plugin`。
 
 ### 参数校验（比 API 更严，故意的）
 
@@ -163,12 +179,14 @@ MCP 的返回体会被 Agent 整段读进上下文，而服务端几个接口的
 | `rate_font.stars` | 整数 `0..5`，缺省直接报错 | 服务端对 `>5` 的处理是**删掉**已有评分还回 200；缺省被当 0 同样是删除 |
 | `rate_font.family` | 必须已存在于库中 | 服务端不查库，给个不存在的名字也会成功，凭空产生幽灵评分 |
 | `license` | 只认 `free/paid/timelimited/unknown` | 非法值服务端会静默返回空集合，看起来像「这个分类没有字体」 |
-| `limit` / `offset` | 整数，`limit ≥ 1` 且 `≤ 200`，`offset ≥ 0` | 服务端会把 `abc` 静默当成默认值 |
+| `limit` / `offset` | 整数，`limit ≥ 1` 且 `≤ 200`，`offset ≥ 0`（`list_fonts` / `list_families` 同口径） | 服务端会把 `abc` 静默当成默认值 |
 | `families` / `name` | 非空字符串 / 非空数组 | 空数组过去会发出去，结果毫无意义 |
+| `list_families.query` | 字符串，大小写无关子串匹配；无命中返回 `total:0` + 空数组，**不是**错误 | 整表 4215 条，靠翻页找名字既慢又费上下文 |
 | `set_plugin_enabled.id` | 非空，且必须能在 `GET /plugins` 里查到 | 服务端 `disable` 用 `let _ = …` 吞掉错误，**不存在的 id 也回 `ok:true`**；`enable` 则会甩出内部目录路径 |
 | `enabled` / `full` | 布尔（也接受 `"true"/"false"/1/0`） | 服务端是强类型 serde，字符串 `"false"` 会变成 HTTP 422，连错误字段都没有 |
 | `install_plugin.path` | 非空、绝对路径、`.zip` 结尾、是存在的文件 | 服务端把三种错混成一个 HTTP 400，Agent 不知道要改什么 |
-| `uninstall_plugin.confirm` | 必须显式 `true`（缺省 false） | 不可撤销的删除，缺省绝不能被当成「同意」 |
+| `uninstall_plugin.confirm` | **只认 JSON 布尔 `true`**（严格全等；`"true"` / `"yes"` / `1` / 缺省 / `false` 全部拒绝且不发请求） | 不可撤销的删除，唯一不能有任何宽容转换的参数。1.3.0 复用 `parseBool` 导致字符串确认也会真删（N1） |
+| `uninstall_plugin` 的 `bundled` | `bundled:true` 一律拒删（早于路径守卫判定） | 内置插件随程序安装，删了升级补不回来（N4） |
 | `uninstall_plugin` 的 `dir` | 非空、绝对、不含 `..`、父目录 basename = `plugins` | 唯一读 `fs.rmSync` 的地方；服务端没有 uninstall 路由，路径只能自己守卫 |
 
 ## 已知限制（2026-11-30 实测，服务端待修）
