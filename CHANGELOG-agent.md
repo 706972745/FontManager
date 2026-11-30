@@ -2,6 +2,22 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · v2.8.9 上传私有仓 / 公开仓 / GitHub Release
+
+**用户指令**：上传 GitHub 私人仓库 → 按 `docs/agents/rules/github-upload.md` 上传公开库 → release。
+
+**版本**：2.8.9。`package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` / `CHANGELOG.md` / tag 全部一致；README 中英徽章同步。`cargo check --locked` 通过，G1–G7/M1/M2-M3/M6/M10/M11 全过；前端 657/656/0/1，Rust 361/0/16；release 卡 spec 五条全过。
+
+**私有仓**：`f7b7db1..71ca3cd main`，tag `v2.8.9`。首次 `--tags` 因 v2.8.3–v2.8.7 历史 tag 存在返回非零，但 main 与新 tag 已推送；随后单独推送 main/tag 均 up-to-date。
+
+**公开仓**：`public` 从 `origin/main` `0da8359` 派生，只复制 28 个白名单文件；黑名单 grep 输出为空；`0da8359..a3a03e9 public→main`，tag `v2.8.9` 推送成功。Bypassed rule violations 提示为规则文档已记录的预期行为。
+
+**Actions / Release**：CI `46436956910` success；Release `46436967939` success；<https://github.com/706972745/FontManager/releases/tag/v2.8.9> 发布 5 个资产（NSIS/MSI/python-runtime/node-runtime/runtime-meta）。NSIS SHA-256 `6dfe1f4972ab3e55867da23cf98db67981a01f99ca039d8c2aef7639976a4730`，大小 9,878,917 B。
+
+**真机**：已下载 release setup 并覆盖安装，FileVersion/ProductVersion=2.8.9；health ok=true、version=2.8.9、families=4215、faces=6895、routeCount=66。
+
+**涉及文件**：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`CHANGELOG.md`、`README.md`、`CHANGELOG-agent.md`、`STATE.md`、`docs/agents/cards/2026-11-30-release-2-8-9.md`、`docs/qa/2026-11-30-release-2-8-9-qa.md`、`.spec/release-2-8-9/spec.md`。
+
 ## 2026-11-30 · Round 3：速览收起字重不再跳 + A6 异步订阅助手（本地重装）
 
 **来源**：用户补充 Round 2 反馈：「收起字重，卡片会跳一下是速览界面才会出现」，并要求修完继续优化。wb-exec：跳变 job `458e7592ed01` done；A6 job `cfb5d0048421` done；两卡 M15/M1 全过（跳变卡含 spec）。
