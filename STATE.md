@@ -1,43 +1,46 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-30 19:00（2.8.8 收口完毕：P0 归因为沙箱假阳性、重打包、重装、实测全绿）
+> 最后更新：2026-11-30 21:55（Round 3：速览收起字重不跳 + A6 首批异步订阅，已重打包/重装/真机验收）
 
 ## 任务
 
-2.8.8：注册表重名（N1）根因收口 + 存量清理 + 分组操作条 / 右键菜单对齐；收尾要求「复现并修复启动卡死 + 重打包安装 2.8.8」。
-来源：用户 17:47 批准 N1 + 存量清理；18:35 交接文档把「2.8.8 启动卡死」列为未收口 P0；18:37 用户要求看完交接文档后复现/修复并重装 2.8.8；18:51 用户确认「边框没问题」。**不上传 GitHub（用户明确）**。
+Round 3：用户补充「收起字重，卡片会跳一下是速览界面才会出现」后，修复 QuickBar（以及同根的主界面）收起结尾跳动；随后按优先级继续 A6 首批异步订阅助手。要求不放宽安全边界，**不上传 GitHub**。
 
-## 现状（一句话）
+## 现状
 
-2.8.8 源码（23 文件改动）与打包安装均已收口；「启动卡死」判定为**从 Agent 工具 shell 启动导致的 WebView2 假阳性**，产品侧无缺陷，未改一行代码；安装版 2.8.8 实测启动、界面、`/health`、注册表孤儿数全部正常。
+速览/主界面跳变已由共享 `FaceListExpansion` 修复；A6 助手与 6 条非启动链订阅迁移完成。NSIS 已重打包并覆盖安装，2.8.8 正在运行。未 commit / 未 push。
 
 ## 已完成
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| P0 归因：非产品回归 | ✅ | `fontmanager.exe.orig-2.8.6` 同机同数据目录同样卡死（7 线程 / CPU 0.11s / 日志停在 `data_root=`）；`AssetManager`（另一个 Tauri 应用）从同一 shell 启动同样缺 renderer 进程 |
-| P0 反证：同二进制可正常启动 | ✅ | 改用 `explorer.exe` 拉起（脱离工具 shell 的 Job）→ `[boot] setup 进入`…`[splash] 启动页已关闭`，49 线程，主界面正常 |
-| 临时打点清理 | ✅ | `lib.rs` / `api.rs` 的 `[boot]`、`[api]` 日志全部撤除；`git diff --stat` 回到 23 文件 / +1434 / −83（与 QA 复核时逐项一致） |
-| 门禁 | ✅ | G1 `OK`（8 语言包 100%）· G2 `✓ built in 6.69s` · G3 `634/633/0/1` · G6 `FAIL 0·WARN 2` · G7 `on` · M6 `PASS` · M2/M3 `PASS` · M10 `81` · HKCU 重名孤儿 `0` |
-| 重打包 | ✅ | `tauri build --bundles nsis`（EXIT 0）→ `FontManager_2.8.8_x64-setup.exe` 9.39 MiB（18:55） |
-| 重装 | ✅ | NSIS `/S /D=E:\Users\87557\Desktop\FontManager` 退出码 0；`FileVersion=2.8.8` |
-| 装后实测 | ✅ | 49 线程 / 窗口标题 FontManager / `[splash] 启动页已关闭（4.14s）` / `/health` `version 2.8.8` / 界面截图正常 |
-| 边框 | ✅ | 用户 18:51 确认「现在边框没有问题了」；实测四边各 1 设备像素 #1B4FE0、四角连续，未改 CSS |
+| 速览收起跳变 | ✅ | `.qb-faces` 外层只裁剪，8/1/5 间距移入 `.qb-faces-inner`；GDI 轨迹 558→487，末段 3/1/1px，无 14px 尾跳 |
+| 主界面同根回归 | ✅ | `.card-styles` 10/1/6 移入 `.card-styles-inner`；轨迹 443→387，末段 1px |
+| 共享组件 | ✅ | `FaceListExpansion` 统一外层动画 + 内层间距；两处均迁移 |
+| A6 helper | ✅ | `subscribeAsync` + 7 条单测：晚到竞态、幂等、同步抛错、reject、off 抛错 |
+| A6 迁移 | ✅ | SettingsOverlay 2 条 + useQuickbarDock 4 条；未碰 App/fontStore/tray |
+| 前端门禁 | ✅ | G3 657/656/0/1；tsc EXIT 0；G2 ✓5.48s |
+| Rust 门禁 | ✅ | G4 Finished 0.95s；G5 361/0/16 |
+| 公共门禁 | ✅ | G1 OK · G6 FAIL0/WARN2 · G7 on · M6/M2-M3 PASS · M10 81 · M11 92/0 |
+| 任务级门禁 | ✅ | 跳变卡 slow S7 7/520 + M1 + spec；A6 fast 5/333 + M1 |
+| wb-exec | ✅ | `458e7592ed01`、`cfb5d0048421` 均 done / exit 0 / violations=[] |
+| 打包/安装 | ✅ | 9,835,788 B；SHA-256 `eba97a94…b756cb`；NSIS 静默安装 EXIT 0；FileVersion 2.8.8 |
+| 健康检查 | ✅ | ok=true、families 4215、faces 6895、routeCount 66；进程 Responding=true |
 
 ## 已做决策
 
-1. **不给「启动卡死」打补丁**：根因在启动容器（沙箱 Job）不在产品，改代码只会引入无谓风险；改为在 `CHANGELOG-agent.md` 留下诊断判据（进程在 / 无窗口 / 个位数线程 / 日志停在 `data_root=`）。
-2. **版本号保持 2.8.8**：交接文档建议抬 2.8.9，但本轮无代码改动，且用户明确要 2.8.8，重装同版本即可。
-3. **边框不动**：按用户裁决跳过，实测数据留档备查。
+1. **共享组件而不是两处各贴 CSS**：外层只 animating height/opacity/overflow，内层承担 margin/border/padding，避免两种视图再次漂移。
+2. **A6 首批只改非启动链**：`src/App.tsx`、`fontStore.ts`、`tray.ts` 不碰；Settings 两个事件没注入真实 payload，不虚报端到端。
+3. **版本仍 2.8.8**：本地优化构建，不是正式发版。
+4. **QuickBar 为主诉证据**：用户澄清后专门以 QuickBar 水平分隔线做高帧轨迹；主界面是同组件回归。
 
 ## 待办
 
-1. ~~git 提交~~ → 已提交并推送：私有仓 `main` `1ea048a`（另 `101524a` 是优化建议文档那张卡），公开仓 `main` `0da8359`，tag `v2.8.8` → release run `46406313558` success。
-2. ~~任务卡 §2/§3 收口记录~~ → 已按原始输出补齐（slow 判级 + 12 条门禁 + 版本/安装核对 + P0 归因）。
-3. 启动卡死的诊断判据已进 `CHANGELOG-agent.md`，后续同类现象先做「explorer 复验」再判回归。
-4. 下一张卡候选：`docs/FontManager-optimization-recommendations-2026-11-30.md` 里的建议（按各自任务卡走完整门禁）。
+1. 用户按 `docs/qa/2026-11-30-round3-collapse-a6-qa.md` 复测速览/主界面收起、A6 热键与焦点、设置插件刷新。
+2. 下一批优化：A8 需要先做扫描 profiling；A9 路径键专项；A1/A2 Profiler 基准仍可补。
+3. 若用户仍感到尾帧跳动，优先检查 TanStack virtualizer 的 row measure 时序，不要回退 FaceListExpansion 的两层职责拆分。
 
 ## 上下文健康度
 
-五段闭环齐：问题 → 证据链（三个反证）→ 处置 → 打包安装 → 实测留痕。下一轮若要再动 2.8.8，先读本页「待办」。
+五个闭环齐：问题复现与根因 → wb-exec 实现 + 主控逐行复核 → 两卡 M15/M1/spec → NSIS 重装 → QuickBar 高帧轨迹与用户复测清单。已知缺口：Settings 事件未注入端到端、DPI 矩阵未跑、A6 其余调用点未迁移。

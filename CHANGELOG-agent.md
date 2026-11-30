@@ -2,6 +2,63 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · Round 3：速览收起字重不再跳 + A6 异步订阅助手（本地重装）
+
+**来源**：用户补充 Round 2 反馈：「收起字重，卡片会跳一下是速览界面才会出现」，并要求修完继续优化。wb-exec：跳变 job `458e7592ed01` done；A6 job `cfb5d0048421` done；两卡 M15/M1 全过（跳变卡含 spec）。
+
+**速览跳变根因/修法**：`.qb-faces` 原把 `height:0↔auto` 与 `margin-top:8px`、`border-top:1px`、`padding-top:5px` 放在同一节点；height 到 0 时 padding+border 仍占位、margin 不参与动画，AnimatePresence 卸载帧约 14px 残余瞬间消失，下一行跳。新增 `src/components/FaceListExpansion.tsx`：外层只做挂载/height/opacity/overflow，内层 wrapper 承担纵向 spacing；FamilyCard 与 QuickBar 共用。`.qb-faces-inner` 为 8/1/5，`.card-styles-inner` 为 10/1/6，展开视觉不变。真机 QuickBar 第一行底边 558→487，末段 3/1/1px 收敛，无 14px 尾跳；主界面 443→387，末段 1px。
+
+**A6**：新增 `src/lib/asyncSubscription.ts`（同步/异步注册失败走 onError、晚到 off 立即补调用、重复 dispose 幂等、off 抛错不裸抛）+ 7 条单测；迁移 SettingsOverlay `workshop:progress` / `plugins:changed` 与 useQuickbarDock `onMoved` / `onFocusChanged` / `DOCK_NEAR_EVENT` / `GLOBAL_HOTKEY_EVENT`。未碰 `src/App.tsx` / `fontStore.ts` / `tray.ts`；回调体、alive 守卫、cleanup 顺序保持。Settings 两事件未注入真实 payload，不宣称端到端。
+
+**门禁**：G1 OK；G2 ✓5.48s；G3 657/656/0/1；G4 Finished 0.95s；G5 361/0/16；G6 FAIL0/WARN2；G7 on；M6、M2/M3 PASS；M10 81；M11 92/0。跳变卡 slow S7 7/520（M1 7，spec 五条全过，app.css 已声明）；A6 fast 5/333（M1 5）。
+
+**打包/安装/真机**：NSIS 9,835,788 B / SHA-256 `eba97a94594ec9ca70ba38fe8ea99fa64b3699981bdfa8ee5fa0256afeb756cb`；静默覆盖安装 EXIT 0；FileVersion/ProductVersion=2.8.8；health ok=true、families 4215、faces 6895、routeCount 66；进程 Responding=true。真机：速览 Alt+` 唤起/展开/收起、焦点切换自动收起正常。
+
+**未做**：A8 需 profiling、A9 待专项、V3 CSS 拆分、A1/A2 Profiler 百分比、100/150% DPI 矩阵。未 commit/push、未上传 GitHub。
+
+**涉及文件**：`src/components/FaceListExpansion.tsx`（新）、`src/components/FamilyCard.tsx`、`src/components/QuickBar.tsx`、`src/lib/faceListExpansion.ts`、`src/app.css`、`tests/quickbarUiContract.test.ts`、`tests/faceListCollapseLayout.test.ts`（新）、`src/lib/asyncSubscription.ts`（新）、`tests/asyncSubscription.test.ts`（新）、`src/components/SettingsOverlay.tsx`、`src/lib/useQuickbarDock.ts`、`.spec/facelist-collapse-no-jump/spec.md`（新）、两张实现卡、`docs/agents/cards/2026-11-30-round3-closeout.md`、`docs/qa/2026-11-30-round3-collapse-a6-qa.md`、`STATE.md`、`CHANGELOG-agent.md`。
+
+## 2026-11-30 · Round 2：速览三处 UI 修复 + A5 加载生命周期/统计 + A7 API 真分页（本地重装）
+
+**来源**：用户 20:34 给出两张截图并明确要求「按照你的优先级建议继续优化。用 wb-exec 分派工作」。本批修复速览状态列重叠、速览/主界面字重展开动画不一致、分组固定 chip 蓝色，并继续 A5 → A7，**不上传 GitHub**。
+
+**wb-exec**：UI job `1f39ed07a5a9` done；A5 job `cc5cd132214f` done；A7 job `f79b92ac06fc` 因 WorkBuddy 子进程 cargo 调用 20+ 分钟无输出被主控取消，源码完整，主控在真实工作区独立编译/测试/验收。三张实现卡均有独立 M15/M1；A5/A7 有 spec。
+
+**UI 修复**：`.qb-item` 宽/窄最后一列 28→48px、展开按钮 min-width 48px，评分角标+星标+`› 2/20` 不再重叠；新增 `src/lib/faceListExpansion.ts`，主界面 `.card-styles` 与速览 `.qb-faces` 共用 motion，QuickFaceRow 与 FacePreview 同传 `animate/index`；`.tag-dock-filter.coll-filter --tc` 改 `--text-tertiary`，固定分组 chip 由蓝改灰。
+
+**A5**：新增 `SubsetRequestTracker`（同 variant 单飞、同 Promise、owner 单次 hit/miss、失败原样 reject）；fontLoader 删除裸 `subsetInflight`/计数，`useListFontCss` 两个子集 effect 合并，三个公开 hook 的 pin/listener/time-to-ink 收口为内部 `useFontLifecycle`；LRU/pin/repair/队列/字符选择不变。测试 6 条，全量前端 645/644/0/1。
+
+**A7**：`services/fonts.rs` 新增 `query_page_in/query_page`，一次遍历完成 q/family/license 过滤、total 统计、当前页 clone；`api.rs::list_fonts` 不再全量 query 后再 retain/skip/take；JSON 仍 `{total,offset,limit,faces}`，权限/路由/默认100/上限2000不变。Rust query_page 3 条 + API shape 1 条 + 全量 G5 361 passed/16 ignored。同快照 6895 面、12 组矩阵与旧逻辑深度相等；limit=100 35 次采样 p50 20.985→5.497ms、p95 42.001→27.803ms。
+
+**门禁**：G1 OK；G2 ✓5.00s；G3 645/644/0/1；G4 Finished 9.72s；G5 361/0/16；G6 FAIL0/WARN2；G7 on；M6、M2/M3 PASS；M10 81；M11 92/0。任务级：UI fast 6/354；A5 slow S7 5/591 + spec 通过；A7 slow S1 4/462 + spec 通过；三卡 M1 均通过。
+
+**打包/安装/真机**：`tauri build --bundles nsis` EXIT 0 → `FontManager_2.8.8_x64-setup.exe` 9,835,823 B / SHA-256 `cc5e772cabdf0c87d0efae95eb9fe4ccd1fbe7bc341154a94ab85f428836b89e`；NSIS 静默覆盖 EXIT 0，FileVersion/ProductVersion=2.8.8；health ok=true、families 4215、faces 6895、routeCount 66。真机：速览 1 星角标+星标+`› 2/20` 分离；Sitka 展开/收起 Text/Text Italic；分组 8688 chip 为灰；样张滚动 309–322-CAI978 等预览正常。
+
+**未做**：A6/A8/A9/V3/大文件拆分；A1/A2 Profiler 百分比；100%/150% DPI 矩阵。未 commit/push。用户复测清单见 `docs/qa/2026-11-30-round2-optimization-qa.md`。
+
+**涉及文件**：`src/components/QuickBar.tsx`、`src/components/FamilyCard.tsx`、`src/lib/faceListExpansion.ts`（新）、`src/lib/fontLoader.ts`、`src/lib/subsetRequestTracker.ts`（新）、`src/app.css`、`src-tauri/src/api.rs`、`src-tauri/src/services/fonts.rs`、`tests/quickbarUiContract.test.ts`（新）、`tests/subsetRequestTracker.test.ts`（新）、`.spec/a5-font-loader-lifecycle/spec.md`（新）、`.spec/api-pagination/spec.md`（新）、三张实现卡、`docs/agents/cards/2026-11-30-round2-closeout.md`、`docs/qa/2026-11-30-round2-optimization-qa.md`、`STATE.md`、`CHANGELOG-agent.md`。
+
+## 2026-11-30 · 优化 Batch 1：等价重构 + 复用 + 本地 NSIS 重装（fast 卡）
+
+**来源**：用户要求完整阅读 `AGENTS.md` 与 `docs/FontManager-optimization-recommendations-2026-11-30.md`，用 wb-exec 分派、主控真机验证后打包安装，且**不上传 GitHub**。本批只取文档中低风险的 A1/A2/A3/A4/V1/V2，A5–A9 明确留待各自前置条件。
+
+**wb-exec**：job `a22627643aca`（实现）与 `c52757574f61`（压缩测试预算）均 `done`、`exit_code=0`、`violations=[]`；主控逐文件复核真实 diff，未直接采信执行体自述。最终实现 diff 10 文件 / 442 行，M15 fast、M1 通过。
+
+**改动**：
+- A1 `FontList` 私有 `ListRow` 改 `memo`；`selection.includes` 收成父层 `Set`，DOM/事件/ARIA/40px 行高与两种滚动 align 不变。
+- A2 `QuickBar` 用同一个 `useMemo` 产出基础字族 → 启用集合，`enabledCount` 与列表共用，顶栏统计不受搜索/筛选影响。
+- A3 `license.ts` 新增 `copyrightBadgeModel`，卡片/速览/样张共用 `{cls,expired,text,title}`；7 类表驱动测试钉住手动付费/限时/过期/未知语义。
+- A4 新增 `useCopyFeedback`（1500ms、连点重置、卸载清理），速览/样张/FaceLine 三处复用。
+- V1 将 `app.css` 中 10/11/13/14px 共 34 处替换为已有同值 token；V2 删除 `.app-frame` 连续重复 `overflow`。确定性变换后与工作区逐字节相等。
+
+**门禁**：G1 `OK`；G2 `✓ built in 6.17s`；G3 `635/634/0/1`；G4 `Finished dev ... 2m54s`；G5 `357 passed / 0 failed / 16 ignored`；G6 `FAIL 0·WARN 2`；G7 `on`；M6/M2-M3 `PASS`；M10 `81`；M11 `92 条 0 失效`；M15 `fast 10 文件/442 行`；M1 `通过 10 文件`。Rust 默认 toolchain 选择异常，固定文档版本 `RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-msvc` 后通过。
+
+**打包/安装/真机**：`pnpm tauri build --bundles nsis` EXIT 0 → `FontManager_2.8.8_x64-setup.exe` 9,849,043 B / SHA-256 `92317bd8…b0d96dc`；NSIS 静默覆盖到 `E:\Users\87557\Desktop\FontManager` EXIT 0，FileVersion/ProductVersion=2.8.8。装后 `/api/v1/health`：ok=true、families=4215、faces=6895、routeCount=66。真机通过：列表单选/Ctrl 多选/右键菜单、速览 `Alt + \`` 打开且 183/183 计数一致、速览与样张点击复制（剪贴板核对）+ 1.5s 反馈消退、卡片/速览/样张版权徽标一致。
+
+**未做/边界**：未采集 React Profiler，因此不宣称提速百分比；A5（加载生命周期/统计）、A6（事件助手）、A7（API 真分页，承重墙）、A8（scan stat 缓存，需 profiling）、A9（路径键，等待 registry 收口）均不在本批。未 commit / 未 push / 未上传 GitHub。用户复测清单见 `docs/qa/2026-11-30-optimization-batch1-qa.md`。
+
+**涉及文件**：`src/components/FontList.tsx`、`src/components/QuickBar.tsx`、`src/components/FamilyCard.tsx`、`src/components/SpecimenView.tsx`、`src/components/FaceLine.tsx`、`src/lib/license.ts`、`src/lib/useCopyFeedback.ts`（新）、`src/app.css`、`tests/license.test.ts`、`docs/agents/cards/2026-11-30-optimization-batch1.md`、`docs/agents/cards/2026-11-30-optimization-batch1-closeout.md`、`docs/qa/2026-11-30-optimization-batch1-qa.md`、`STATE.md`、`CHANGELOG-agent.md`。
+
 ## 2026-11-30 · 2.8.8 发版：私有仓 + 公开仓 + tag/release（用户 19:0x 指示）
 
 - **私有仓** `FontManager-Private`：`main` `961dab1 → 1ea048a`（2.8.8 全量 27 文件）；顺带把另一张卡（`2026-11-30-optimization-recommendations`，仅文档）单独提交 `101524a`，两卡分开、互不覆盖。

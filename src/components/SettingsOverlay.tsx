@@ -11,6 +11,7 @@ import { ArtIcon } from "./ArtIcon";
 import { OPEN_WORKSHOP_EVENT } from "./PanelHost";
 import { PillToggle } from "../design/primitives/PillToggle";
 import { scrimFade, springSoft } from "../design/springs";
+import { subscribeAsync } from "../lib/asyncSubscription";
 import { ipc, type PluginInfo, type WorkshopPanelStatus } from "../lib/ipc";
 import { openPluginMenu, openPluginSettings } from "../lib/pluginMenu";
 import { refreshPluginList } from "../lib/pluginMenuBridge";
@@ -449,20 +450,25 @@ export function SettingsOverlay() {
       })
       .catch(() => {});
     // 下载进度：后端在下载 / 解压两个阶段各发一次
-    const unlisten = listen<{ phase: string; received: number; total: number }>(
-      "workshop:progress",
-      (e) => {
-        if (!alive) return;
-        if (e.payload.phase === "done") {
-          setWorkshopProgress({ received: e.payload.total, total: e.payload.total });
-          return;
-        }
-        setWorkshopProgress({ received: e.payload.received, total: e.payload.total });
+    const off = subscribeAsync(
+      () =>
+        listen<{ phase: string; received: number; total: number }>("workshop:progress", (e) => {
+          if (!alive) return;
+          if (e.payload.phase === "done") {
+            setWorkshopProgress({ received: e.payload.total, total: e.payload.total });
+            return;
+          }
+          setWorkshopProgress({ received: e.payload.received, total: e.payload.total });
+        }),
+      {
+        onError: () => {
+          /* 原语失败 = 只是不显示下载进度，不影响面板装/卸本身 */
+        },
       },
     );
     return () => {
       alive = false;
-      void unlisten.then((off) => off());
+      off();
     };
   }, [openState]);
 
@@ -494,22 +500,24 @@ export function SettingsOverlay() {
   useEffect(() => {
     if (!openState) return;
     let alive = true;
-    let un: (() => void) | undefined;
-    void listen("plugins:changed", () => {
-      // 走 `refreshPluginList` 而不是直接 `ipc.pluginsList`：一次 IPC 同时更新清单、
-      // 右键菜单缓存与搜索建议 store，与设置页自己的刷新路径是同一份实现。
-      void refreshPluginList().then((next) => {
-        if (alive) setPlugins(next);
-      });
-    })
-      .then((f) => {
-        if (alive) un = f;
-        else void f();
-      })
-      .catch(() => {});
+    const off = subscribeAsync(
+      () =>
+        listen("plugins:changed", () => {
+          // 走 `refreshPluginList` 而不是直接 `ipc.pluginsList`：一次 IPC 同时更新清单、
+          // 右键菜单缓存与搜索建议 store，与设置页自己的刷新路径是同一份实现。
+          void refreshPluginList().then((next) => {
+            if (alive) setPlugins(next);
+          });
+        }),
+      {
+        onError: () => {
+          /* 拿不到事件不影响插件页：清单仍可由「重新扫描」按钮刷新 */
+        },
+      },
+    );
     return () => {
       alive = false;
-      un?.();
+      off();
     };
   }, [openState]);
 

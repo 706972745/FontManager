@@ -102,17 +102,53 @@ pub fn face_key(f: &FontFace) -> String {
 ///
 /// 只复制命中的那一页（`offset..offset+limit`），不再把整个 6000 条快照 clone 一遍。
 pub fn query(q: Option<&str>, family: Option<&str>, limit: Option<usize>, offset: usize) -> Vec<FontFace> {
+    // 老签名没有 license 维度（None = 不过滤）；limit=None = 不分页（老口径）。
+    query_page(q, family, None, limit.unwrap_or(usize::MAX), offset).1
+}
+
+/// 分页查询：一次遍历完成搜索、family / license 过滤、总数统计和当前页复制。
+///
+/// 与 [`query`] 的区别是多了 `license` 维度并把 `total` 一起算出来 —— API 层原来
+/// 先 `query(..., None, 0)` 全量 clone 命中面，再 `retain` / `len` / `skip(offset).take(limit)`，
+/// 命中集大时等于把整张结果表复制一遍。这里只有 `offset..offset+limit` 窗口内的字面
+/// 会被 `clone`，`total` 是**过滤后**的总数（不是当前页）。
+///
+/// `license` 语义与旧 API 层一致：`None` = 不过滤；`Some(s)` 是 `copyright_class`
+/// 与 `s` 大小写不敏感的**精确**比较 —— `Some("")` 也是精确过滤（不是「无过滤」）。
+///
+/// 锁失败返回 `(0, vec![])`，不 panic。
+pub fn query_page(
+    q: Option<&str>,
+    family: Option<&str>,
+    license: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> (usize, Vec<FontFace>) {
+    let Ok(snap) = cache().lock() else {
+        return (0, Vec::new());
+    };
+    query_page_in(&snap, q, family, license, limit, offset)
+}
+
+/// [`query_page`] 的纯遍历内核：不碰全局缓存，测试可以拿手搓快照直接跑。
+///
+/// LB-09：只读快照、不重算检索键（`Keys` 在 `publish()` 时算过一次），也不整表刷
+/// `active`（那是 `refresh_active` 的事）。
+fn query_page_in(
+    snap: &Snapshot,
+    q: Option<&str>,
+    family: Option<&str>,
+    license: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> (usize, Vec<FontFace>) {
     let needle = q.map(norm).filter(|s| !s.is_empty());
     let fam = family.map(norm).filter(|s| !s.is_empty());
-    let take = limit.unwrap_or(usize::MAX);
-    let Ok(snap) = cache().lock() else {
-        return Vec::new();
-    };
-    let mut out: Vec<FontFace> = Vec::new();
-    if take == 0 {
-        return out;
-    }
-    let mut skipped = 0usize;
+    // 只有 None 表示不过滤：空串是「精确等于空分类」，filter 掉就把语义改了
+    let lic = license.map(str::to_lowercase);
+    // 安全上限：limit 可能是 usize::MAX（query 的老口径），按快照长度封顶，绝不按 limit 直接分配
+    let mut out: Vec<FontFace> = Vec::with_capacity(limit.min(snap.faces.len()));
+    let mut total = 0usize;
     for (i, k) in snap.keys.iter().enumerate() {
         if let Some(want) = &fam {
             if k.family != *want {
@@ -130,16 +166,26 @@ pub fn query(q: Option<&str>, family: Option<&str>, limit: Option<usize>, offset
                 continue;
             }
         }
-        if skipped < offset {
-            skipped += 1;
-            continue;
+        if let Some(want) = &lic {
+            let hit = snap.faces[i]
+                .copyright_class
+                .as_deref()
+                .map(str::to_lowercase)
+                .as_deref()
+                == Some(want.as_str());
+            if !hit {
+                continue;
+            }
         }
-        out.push(snap.faces[i].clone());
-        if out.len() >= take {
-            break;
+        // 命中就计数：total 是过滤后的全量，所以遍历不能因为当前页填满就提前 break
+        let nth = total;
+        total += 1;
+        if nth >= offset && out.len() < limit {
+            // 唯一的 clone 点：只复制落在当前页窗口里的字面
+            out.push(snap.faces[i].clone());
         }
     }
-    out
+    (total, out)
 }
 
 /// 某个字族的所有字面路径（大小写不敏感）
@@ -437,5 +483,220 @@ mod tests {
         assert!(hits.is_empty());
         assert_eq!(apply_active_flags(&mut snap, &hits, |_| false), 0);
         assert!(snap.faces.is_empty());
+    }
+
+    // ─────────────────── query_page：一次遍历的搜索 / 过滤 / 分页 ───────────────────
+
+    /// 带指定版权分类的面（`face()` 默认是 free）
+    fn face_with_class(family: &str, style: &str, path: &str, class: Option<&str>) -> FontFace {
+        let mut f = face(family, style, None, path);
+        f.copyright_class = class.map(str::to_string);
+        f
+    }
+
+    /// 旧实现参考：`query(q, family, None, 0)` 全量 clone → API 层 license `retain`
+    /// → `total = len` → `skip(offset).take(limit)`。这是被替换那段两步走的逐句复刻，
+    /// 只作等价基准，不复用 `query_page_in` 的分页内核。
+    fn legacy_list(
+        snap: &Snapshot,
+        q: Option<&str>,
+        family: Option<&str>,
+        license: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> (usize, Vec<FontFace>) {
+        let needle = q.map(norm).filter(|s| !s.is_empty());
+        let fam = family.map(norm).filter(|s| !s.is_empty());
+        let mut faces: Vec<FontFace> = Vec::new();
+        for (i, k) in snap.keys.iter().enumerate() {
+            if let Some(want) = &fam {
+                if k.family != *want {
+                    continue;
+                }
+            }
+            if let Some(want) = &needle {
+                let hit = k.family.contains(want.as_str())
+                    || k.style.contains(want.as_str())
+                    || k.path.contains(want.as_str())
+                    || k.postscript
+                        .as_deref()
+                        .is_some_and(|p| p.contains(want.as_str()));
+                if !hit {
+                    continue;
+                }
+            }
+            faces.push(snap.faces[i].clone());
+        }
+        if let Some(want) = license {
+            let want = want.to_lowercase();
+            faces.retain(|f| {
+                f.copyright_class.as_deref().map(str::to_lowercase).as_deref() == Some(want.as_str())
+            });
+        }
+        let total = faces.len();
+        (total, faces.into_iter().skip(offset).take(limit).collect())
+    }
+
+    /// `FontFace` 没有 PartialEq：只比进契约的关键字段 + 顺序
+    fn projection(page: &[FontFace]) -> Vec<(String, String, String, String, Option<String>)> {
+        page.iter()
+            .map(|f| {
+                (
+                    f.id.clone(),
+                    f.path.clone(),
+                    f.family.clone(),
+                    f.style.clone(),
+                    f.copyright_class.clone(),
+                )
+            })
+            .collect()
+    }
+
+    fn assert_same_page(label: &str, got: (usize, Vec<FontFace>), want: (usize, Vec<FontFace>)) {
+        assert_eq!(got.0, want.0, "「{label}」total 不一致");
+        assert_eq!(projection(&got.1), projection(&want.1), "「{label}」页内容 / 顺序不一致");
+    }
+
+    /// 分类矩阵夹具：10 个面，覆盖 free_commercial / free_personal / paid / unknown /
+    /// None / 大小写变体 / 空串
+    fn query_page_fixture() -> Snapshot {
+        snapshot_of(vec![
+            face_with_class("Source Han Sans", "Regular", "/lib/shans-r.ttf", Some("free_commercial")),
+            face_with_class("Source Han Sans", "Bold", "/lib/shans-b.ttf", Some("free_personal")),
+            face_with_class("Source Han Serif", "Regular", "/lib/shserif-r.otf", Some("paid")),
+            face_with_class("Source Han Serif", "Bold", "/lib/shserif-b.otf", Some("unknown")),
+            face_with_class("思源黑体", "Regular", "/lib/syht-r.ttf", None),
+            face_with_class("思源黑体", "Bold", "/lib/syht-b.ttf", Some("FREE_COMMERCIAL")),
+            face_with_class("HarmonyOS Sans", "Light", "/lib/harmony-l.ttf", Some("Free_Personal")),
+            face_with_class("HarmonyOS Sans", "Regular", "/lib/harmony-r.ttf", Some("")),
+            face_with_class("Inter", "Regular", "/lib/inter-r.ttf", Some("timelimited")),
+            face_with_class("Inter", "Bold", "/lib/inter-b.ttf", Some("Paid")),
+        ])
+    }
+
+    /// 与旧实现（全量 clone + API 层 retain / skip / take）在整张矩阵上逐项等价
+    #[test]
+    fn query_page_matches_legacy_semantics() {
+        let snap = query_page_fixture();
+        assert!(snap.faces.len() >= 8, "矩阵夹具至少 8 个面，实际 {}", snap.faces.len());
+
+        // 夹具自检：别让将来改小夹具导致矩阵空转
+        let classes: Vec<Option<String>> = snap.faces.iter().map(|f| f.copyright_class.clone()).collect();
+        for want in ["free_commercial", "free_personal", "paid", "unknown", ""] {
+            assert!(
+                classes
+                    .iter()
+                    .any(|c| c.as_deref().map(str::to_lowercase).as_deref() == Some(want)),
+                "夹具缺分类 {want:?}"
+            );
+        }
+        assert!(classes.iter().any(Option::is_none), "夹具缺 copyright_class=None 的面");
+
+        // 大小写不敏感跨值命中：free_commercial + FREE_COMMERCIAL
+        assert_eq!(
+            query_page_in(&snap, None, None, Some("Free_Commercial"), 100, 0).0,
+            2
+        );
+        // 空串是精确过滤：只命中 copyright_class == Some("")
+        assert_eq!(query_page_in(&snap, None, None, Some(""), 100, 0).0, 1);
+
+        type Case<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>, usize, usize, &'a str);
+        let cases: &[Case] = &[
+            (None, None, None, 100, 0, "无过滤默认页"),
+            (Some("sans"), None, None, 100, 0, "q 关键词"),
+            (Some("SERIF"), None, None, 100, 0, "q 大小写"),
+            (Some("syht"), None, None, 100, 0, "q 命中路径"),
+            (None, Some("Source Han Sans"), None, 100, 0, "family 精确"),
+            (None, Some("source han sans"), None, 100, 0, "family 大小写"),
+            (Some("bold"), Some("Source Han Serif"), None, 100, 0, "q + family 组合"),
+            (None, None, Some("FREE_COMMERCIAL"), 100, 0, "license 大写"),
+            (None, None, Some("free_commercial"), 100, 0, "license 小写"),
+            (None, None, Some("Paid"), 100, 0, "license 混合大小写"),
+            (None, None, Some(""), 100, 0, "license 空串 = 精确过滤"),
+            (None, None, Some("unknown"), 100, 0, "license unknown"),
+            (None, None, Some("timelimited"), 100, 0, "license 单条命中"),
+            (None, None, Some("no_such_class"), 100, 0, "license 无命中"),
+            (None, Some("Source Han Sans"), Some("free_personal"), 100, 0, "family + license"),
+            (None, None, None, 100, 3, "offset 中间"),
+            (None, None, None, 100, 8, "offset 落在末尾"),
+            (None, None, None, 100, 99, "offset 越界：空页但 total 不变"),
+            (None, None, None, 0, 0, "limit 0：总数 + 空页"),
+            (None, None, None, 0, 3, "limit 0 + offset"),
+            (None, None, None, 1, 0, "limit 1"),
+            (None, None, None, 2, 2, "limit 2 + offset 2"),
+            (None, None, None, 9, 0, "limit 小于命中数"),
+            (None, None, None, 10, 0, "limit 等于命中数"),
+            (None, None, None, 2000, 0, "limit 上限 2000 大于命中数"),
+            (Some("不存在的关键词"), None, None, 100, 0, "q 空结果"),
+            (None, Some("No Such Family"), None, 100, 0, "family 空结果"),
+            (Some("no-such"), Some("Source Han Sans"), None, 100, 0, "组合空结果"),
+        ];
+        for &(q, family, license, limit, offset, label) in cases {
+            let got = query_page_in(&snap, q, family, license, limit, offset);
+            let want = legacy_list(&snap, q, family, license, limit, offset);
+            assert_same_page(label, got, want);
+        }
+    }
+
+    /// 只复制当前页窗口：长度 / 首尾 / total 都对
+    ///
+    /// clone 只发生在 `query_page_in` 里「命中且落在窗口内」的分支
+    /// （`out.push(snap.faces[i].clone())`）；遍历完整张快照只为数 total，
+    /// 不会先攒一个全量命中 Vec。测试只能从窗口结果反推这一点。
+    #[test]
+    fn query_page_only_clones_requested_window() {
+        let snap = snapshot_of(
+            (0..10)
+                .map(|i| face_with_class("Win Sans", "Regular", &format!("/lib/w{i}.ttf"), Some("free")))
+                .collect(),
+        );
+        let all: Vec<String> = snap.faces.iter().map(|f| f.path.clone()).collect();
+        let paths = |page: &[FontFace]| page.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+
+        // 中间窗口 4..7
+        let (total, page) = query_page_in(&snap, None, None, None, 3, 4);
+        assert_eq!(total, 10, "total 是过滤后总数，不是页长");
+        assert_eq!(paths(&page), all[4..7].to_vec());
+
+        // 首页
+        let (total, page) = query_page_in(&snap, None, None, None, 4, 0);
+        assert_eq!(total, 10);
+        assert_eq!(paths(&page), all[0..4].to_vec());
+
+        // limit 大于剩余命中数 → 页截到命中数
+        let (total, page) = query_page_in(&snap, None, None, None, 50, 2);
+        assert_eq!(total, 10);
+        assert_eq!(paths(&page), all[2..].to_vec());
+
+        // offset 越界：空页，但 total 仍是过滤后的全量
+        let (total, page) = query_page_in(&snap, None, None, None, 5, 10);
+        assert_eq!(total, 10, "offset 越界也必须给出准确 total");
+        assert!(page.is_empty(), "offset 越界返回空页");
+
+        // limit=0：空页 + 准确 total
+        let (total, page) = query_page_in(&snap, None, None, None, 0, 0);
+        assert_eq!(total, 10);
+        assert!(page.is_empty());
+    }
+
+    /// 空快照（还没扫描完）→ total 0 + 空页，任何筛选组合都不 panic
+    #[test]
+    fn query_page_handles_empty_snapshot() {
+        let snap = snapshot_of(vec![]);
+        for license in [None, Some(""), Some("free")] {
+            let (total, page) = query_page_in(&snap, None, None, license, 100, 0);
+            assert_eq!(total, 0);
+            assert!(page.is_empty());
+        }
+        let (total, page) = query_page_in(
+            &snap,
+            Some("sans"),
+            Some("Source Han Sans"),
+            Some("paid"),
+            100,
+            7,
+        );
+        assert_eq!(total, 0);
+        assert!(page.is_empty());
     }
 }

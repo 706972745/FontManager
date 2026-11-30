@@ -1,4 +1,5 @@
 import type { FontFace } from "./ipc";
+import type { TKey } from "./i18n";
 export type LicenseClass = "open" | "personal" | "restrictive" | "unknown";
 
 /**
@@ -343,4 +344,58 @@ export function familyCopyrightClass(
     override ?? undefined,
     lead?.copyrightClass ?? null,
   );
+}
+
+/**
+ * 版权徽标的**纯展示模型**（卡片 / 速览 / 样张三处共用）。
+ *
+ * 三个视图的 DOM 和类名各不相同，但「这个族该显示哪一类徽标、写什么、悬停提示什么」
+ * 是同一套规则：手动覆盖优先于自动判定，且自动判定的「限时」语义上不是「已购买」，
+ * 不能共用 paid 的文案。以前三处各写一遍，改一处很容易漏掉另外两处 —— 收成单源。
+ *
+ * 只放规则，不放样式：调用方继续用自己的类名和结构，布局差异不进这里。
+ */
+export interface CopyrightBadgeModel {
+  /** 徽标类别（对应各视图的 `lic-<cls>` 配色） */
+  cls: CopyrightClass;
+  /** 限时且已过期（对应各视图的过期样式 / 红字） */
+  expired: boolean;
+  /** 徽标文案 */
+  text: string;
+  /** 悬停提示（`data-hint-text`） */
+  title: string;
+}
+
+export function copyrightBadgeModel(
+  faces: readonly FontFace[],
+  override: string | null | undefined,
+  expiry: string | null | undefined,
+  translate: (key: TKey, vars?: Record<string, string | number>) => string,
+): CopyrightBadgeModel {
+  const t = translate;
+  // 权重：手动设置 > 字体自带版权信息 > 文件夹备注 / 版权信息文件判定的版权
+  // 与筛选同一口径（`familyCopyrightClass`），否则「勾了商用免费却筛出标着未知的卡」
+  const cls = familyCopyrightClass(faces, override);
+  const expired = cls === "timelimited" && copyrightExpired(expiry);
+  // 徽标带日期 + 手动覆盖优先（用户 2026-11-13）
+  const manualCls = normalizeCopyright(override ?? null);
+  const purchasedText = expiry
+    ? t("copyright.purchasedWithDate", { date: expiry })
+    : t("copyright.purchasedBadge");
+  const text =
+    manualCls === "paid"
+      ? t("copyright.paidBadge")
+      : manualCls === "timelimited"
+        ? purchasedText
+        : t(`copyright.${cls}` as TKey);
+  const title = expired
+    ? `${t("copyright.expiryDate")}: ${expiry} — ${t("copyright.expired")}`
+    : manualCls === "paid"
+      ? t("copyright.paidBadge")
+      : manualCls === "timelimited"
+        ? purchasedText
+        : cls === "timelimited" && expiry
+          ? `${t("copyright.expiryDate")}: ${expiry}`
+          : t("detail.copyright");
+  return { cls, expired, text, title };
 }

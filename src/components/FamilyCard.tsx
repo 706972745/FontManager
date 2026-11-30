@@ -3,7 +3,7 @@ import { AlertTriangle, ChevronRight, Lock } from "lucide-react";
 import { memo, useMemo, useState, type CSSProperties } from "react";
 import { PillToggle } from "../design/primitives/PillToggle";
 import { useMarquee } from "../design/primitives/useMarquee";
-import { spring, springSnappy, springSoft } from "../design/springs";
+import { spring, springSnappy } from "../design/springs";
 import { useListFontCss } from "../lib/fontLoader";
 import { listChars } from "../lib/listChars";
 import { useCardThumb, useThumbGenerate } from "../lib/thumb";
@@ -14,15 +14,16 @@ import { useCjkSibling } from "../lib/cjkSiblings";
 import { ScriptChip } from "./ScriptChip";
 import { FaceLine, faceLineFontSize } from "./FaceLine";
 import { MemberChip } from "./MemberChip";
+import { FaceListExpansion } from "./FaceListExpansion";
 import { activeConflictsFor, conflictsFor, SIZES, useFontStore, type Family } from "../state/fontStore";
-import { copyrightExpired, familyCopyrightClass, normalizeCopyright } from "../lib/license";
+import { copyrightBadgeModel } from "../lib/license";
 import { useFamilyMembership } from "../lib/membership";
 import { faceKey } from "../lib/snapshotKey";
 import { collectionFaceScope } from "../lib/collectionScope";
 import { styleScope, styleScopeLabel } from "../lib/styleScope";
 import { StarRating } from "./StarRating";
 import type { FontFace } from "../lib/ipc";
-import { useT, type TKey } from "../lib/i18n";
+import { useT } from "../lib/i18n";
 import { useDisplayName } from "../lib/displayName";
 import { INTRO_OFF, useIntro } from "../lib/useIntro";
 
@@ -197,31 +198,15 @@ export const FamilyCard = memo(function FamilyCard({
   // 缺语言文字的格子显示的是标注、不是字形，别为它生成缩略图
   useThumbGenerate(thumb, hasScriptNote(scriptStatus) ? null : fontFamily, text, size);
   // 权重：手动设置 > 字体自带版权信息 > 文件夹备注 / 版权信息文件判定的版权
-  // 与筛选同一口径（`familyCopyrightClass`），否则「勾了商用免费却筛出标着未知的卡」
-  const licCls = familyCopyrightClass(family.faces, copyrightOverride);
-  const licExpired = licCls === "timelimited" && copyrightExpired(copyrightExpiry);
-  // 徽标带日期 + 手动覆盖优先（用户 2026-11-13）：手动 paid/timelimited 用「永久授权 /
-  // 已购买（日期）」这套新键；无手动覆盖时维持自动判定文案 —— 自动判定的
-  // 「限时字体」语义上不是「已购买」，所以不能共用 paid 的旧文案。
-  const manualCls = normalizeCopyright(copyrightOverride ?? null);
-  const purchasedText = copyrightExpiry
-    ? t("copyright.purchasedWithDate", { date: copyrightExpiry })
-    : t("copyright.purchasedBadge");
-  const licText =
-    manualCls === "paid"
-      ? t("copyright.paidBadge")
-      : manualCls === "timelimited"
-        ? purchasedText
-        : t(`copyright.${licCls}` as TKey);
-  const licTitle = licExpired
-    ? `${t("copyright.expiryDate")}: ${copyrightExpiry} — ${t("copyright.expired")}`
-    : manualCls === "paid"
-      ? t("copyright.paidBadge")
-      : manualCls === "timelimited"
-        ? purchasedText
-        : licCls === "timelimited" && copyrightExpiry
-          ? `${t("copyright.expiryDate")}: ${copyrightExpiry}`
-          : t("detail.copyright");
+  // 与筛选同一口径（`familyCopyrightClass`），否则「勾了商用免费却筛出标着未知的卡」。
+  // 徽标文案 / 过期判定 / 悬停提示都收在 `copyrightBadgeModel`（卡片 / 速览 / 样张同源），
+  // 这里只负责用它给的类别拼 class —— DOM 与类名保持原样。
+  const {
+    cls: licCls,
+    expired: licExpired,
+    text: licText,
+    title: licTitle,
+  } = copyrightBadgeModel(family.faces, copyrightOverride, copyrightExpiry, t);
 
   /** 悬停跑马灯：预览文本被截断时缓慢左移展示结尾、移开快速回滚（用户 2026-11-05） */
   const previewMarquee = useMarquee(size);
@@ -486,33 +471,34 @@ export const FamilyCard = memo(function FamilyCard({
         </AnimatePresence>
       </div>
 
-      <AnimatePresence initial={false}>
-        {expanded && (
-          <motion.div
-            className="card-styles"
-            /* 字重区里的点击不要冒泡到卡片（用户 2026-10-31）：这里是逐字重操作的区域，
-               点空白/点行都会把卡片选中或取消，导致详情面板被反复开关，没法在这儿多选 */
-            onClick={(e) => e.stopPropagation()}
-            /* 字重名的大小跟着上面的示例字号走（完整界面取 1/4） */
-            style={{ "--face-line-size": faceLineFontSize(size, 4) } as CSSProperties}
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0, transition: { ...springSnappy } }}
-            transition={noMotion ? { duration: 0 } : springSoft}
-          >
-            {shownFaces.map((face, i) => (
-              <FacePreview
-                key={face.id}
-                family={family}
-                face={face}
-                probeText={probeText}
-                index={i}
-                onHover={setHoverFaceId}
-              />
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/*
+       * 字重区的点击不要冒泡到卡片（用户 2026-10-31）：这里是逐字重操作的区域，
+       * 点空白/点行都会把卡片选中或取消，导致详情面板被反复开关，没法在这儿多选。
+       *
+       * 纵向间距（10px / 1px 线 / 6px）在 `.card-styles-inner` 上，外层只负责裁剪：
+       * 两项都挂在做 height 动画的节点上时，收到 0 仍留有 padding+border+margin 的
+       * 残余占位，卸载那一帧才消失 —— 下一张卡会往下跳（2026-11-30 LB-08）。
+       */}
+      <FaceListExpansion
+        open={expanded}
+        className="card-styles"
+        innerClassName="card-styles-inner"
+        noMotion={noMotion}
+        onClick={(e) => e.stopPropagation()}
+        /* 字重名的大小跟着上面的示例字号走（完整界面取 1/4） */
+        style={{ "--face-line-size": faceLineFontSize(size, 4) } as CSSProperties}
+      >
+        {shownFaces.map((face, i) => (
+          <FacePreview
+            key={face.id}
+            family={family}
+            face={face}
+            probeText={probeText}
+            index={i}
+            onHover={setHoverFaceId}
+          />
+        ))}
+      </FaceListExpansion>
     </motion.article>
   );
 });

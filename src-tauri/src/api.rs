@@ -1033,13 +1033,21 @@ async fn list_fonts(
         .unwrap_or(100)
         .min(2000);
     let offset: usize = q.get("offset").and_then(|s| s.parse().ok()).unwrap_or(0);
-    let mut faces = fonts::query(query, family, None, 0);
-    if let Some(want) = license {
-        let want = want.to_lowercase();
-        faces.retain(|f| f.copyright_class.as_deref().map(str::to_lowercase).as_deref() == Some(want.as_str()));
-    }
-    let total = faces.len();
-    let page: Vec<_> = faces.into_iter().skip(offset).take(limit).collect();
+    // 一次遍历完成 q / family / license 过滤、total 统计和当前页复制。
+    // 旧路径先 `fonts::query(..., None, 0)` 克隆全部命中面，再在 API 层 retain / skip / take。
+    let (total, page) = fonts::query_page(query, family, license, limit, offset);
+    list_fonts_body(total, offset, limit, page)
+}
+
+/// `/fonts` 的响应体组装（handler 只管读 query params）。
+///
+/// 形状是 MCP / 插件面板的硬契约：单测 `list_fonts_body_shape_is_stable` 钉住四个键。
+fn list_fonts_body(
+    total: usize,
+    offset: usize,
+    limit: usize,
+    page: Vec<crate::font_types::FontFace>,
+) -> Response {
     Json(json!({ "total": total, "offset": offset, "limit": limit, "faces": page })).into_response()
 }
 
@@ -3985,6 +3993,85 @@ mod tests {
             v.get("routeCount").and_then(|x| x.as_u64()),
             Some(ROUTE_DOCS.len() as u64)
         );
+    }
+
+    /// `/fonts` 的响应形状：恰好 `{total, offset, limit, faces}` 四个键，faces 长度与页一致。
+    ///
+    /// 形状是 MCP / 插件面板的硬契约：字段改名、少一个键、把 total 写成页长，
+    /// 调用方（分页 / 按 license 聚合）都会静默错位。
+    #[test]
+    fn list_fonts_body_shape_is_stable() {
+        use crate::font_types::{Classification, FontFace, FontFormat, FontSource};
+
+        fn face(id: &str) -> FontFace {
+            FontFace {
+                id: id.into(),
+                path: format!("/lib/{id}.ttf"),
+                preview_path: None,
+                face_index: 0,
+                family: "Shape Sans".into(),
+                style: "Regular".into(),
+                postscript_name: None,
+                localized_names: vec![],
+                foundry: None,
+                license: None,
+                license_url: None,
+                copyright: None,
+                copyright_class: Some("free".into()),
+                license_note: None,
+                format: FontFormat::Ttf,
+                is_variable: false,
+                axes: vec![],
+                weight: 400,
+                italic: false,
+                monospaced: false,
+                classification: Classification::Sans,
+                panose: None,
+                s_family_class: None,
+                scripts: vec![],
+                features: vec![],
+                glyph_count: 10,
+                incomplete: None,
+                name_fallback: false,
+                file_size: 1,
+                source: FontSource::Managed,
+                deactivatable: true,
+                active: false,
+                added_at: None,
+            }
+        }
+
+        fn body_json(total: usize, offset: usize, limit: usize, page: Vec<FontFace>) -> Value {
+            let res = list_fonts_body(total, offset, limit, page);
+            assert_eq!(res.status(), StatusCode::OK);
+            let bytes =
+                tauri::async_runtime::block_on(axum::body::to_bytes(res.into_body(), 64 * 1024))
+                    .expect("读响应体失败");
+            serde_json::from_slice(&bytes).expect("响应不是 JSON")
+        }
+
+        // 空页：四个键一个不多一个不少
+        let v = body_json(0, 0, 100, vec![]);
+        let obj = v.as_object().expect("顶层必须是对象");
+        assert_eq!(obj.len(), 4, "响应不能多字段也不能少字段：{v}");
+        for key in ["total", "offset", "limit", "faces"] {
+            assert!(obj.contains_key(key), "缺字段 {key}：{v}");
+        }
+        assert_eq!(v["total"].as_u64(), Some(0));
+        assert_eq!(v["offset"].as_u64(), Some(0));
+        assert_eq!(v["limit"].as_u64(), Some(100));
+        assert_eq!(v["faces"].as_array().map(Vec::len), Some(0));
+
+        // 非空页：faces 长度与 page 一致，total 仍是过滤后总数（不是页长）
+        let v = body_json(7, 5, 2, vec![face("a"), face("b")]);
+        assert_eq!(v.as_object().map(serde_json::Map::len), Some(4));
+        assert_eq!(v["total"].as_u64(), Some(7), "total 是过滤后总数，不是当前页长度");
+        assert_eq!(v["offset"].as_u64(), Some(5));
+        assert_eq!(v["limit"].as_u64(), Some(2));
+        let faces = v["faces"].as_array().expect("faces 必须是数组");
+        assert_eq!(faces.len(), 2);
+        assert_eq!(faces[0]["id"].as_str(), Some("a"));
+        assert_eq!(faces[1]["id"].as_str(), Some("b"));
     }
 }
 

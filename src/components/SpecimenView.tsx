@@ -10,13 +10,14 @@ import { useListFontCss } from "../lib/fontLoader";
 import { faceStyleLabel } from "../lib/faceName";
 import { useRevealFamily } from "../lib/useReveal";
 import { listChars } from "../lib/listChars";
-import { copyrightExpired, familyCopyrightClass, normalizeCopyright } from "../lib/license";
+import { copyrightBadgeModel } from "../lib/license";
+import { useCopyFeedback } from "../lib/useCopyFeedback";
 import { buildFamilyMenu, copyText } from "../lib/menus";
 import { useFamilyMembership } from "../lib/membership";
 import { hasScriptNote, useScriptStatus } from "../lib/scriptCoverage";
 import { StarRating } from "./StarRating";
 import { isSystemFamily, SIZES, useFontStore, type Family } from "../state/fontStore";
-import { useT, type TKey } from "../lib/i18n";
+import { useT } from "../lib/i18n";
 import { useDisplayName } from "../lib/displayName";
 import { FormatBadge } from "./FamilyCard";
 import { MemberChip } from "./MemberChip";
@@ -115,15 +116,11 @@ const SpecimenTile = memo(function SpecimenTile({
    * 选择状态照旧更新 —— 样张视图里没有详情面板，但方向键 / 空格 / Delete 都作用在
    * `selectedFamily` 上，不选中的话键盘就没法接着操作这一格。
    */
-  const [copied, setCopied] = useState(false);
-  const copiedTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
+  const { copied, markCopied } = useCopyFeedback();
   const copyName = useCallback(() => {
     copyText(family.name, t("copy.familyName"));
-    setCopied(true);
-    window.clearTimeout(copiedTimer.current);
-    copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
-  }, [family.name, t]);
+    markCopied();
+  }, [family.name, t, markCopied]);
 
   /** 悬停跑马灯：预览文本被截断时缓慢左移展示结尾、移开快速回滚（用户 2026-11-05） */
   const previewMarquee = useMarquee(size);
@@ -148,30 +145,12 @@ const SpecimenTile = memo(function SpecimenTile({
   const noteShown = hasScriptNote(scriptStatus);
   const { fontFamily, failed } = useListFontCss(noteShown ? null : previewFace, chars);
 
-  const licCls = familyCopyrightClass(family.faces, copyrightOverride);
-  const licExpired = licCls === "timelimited" && copyrightExpired(copyrightExpiry);
-  // 徽标带日期 + 手动覆盖优先（用户 2026-11-13）：手动 paid/timelimited 用「永久授权 /
-  // 已购买（日期）」这套新键；无手动覆盖时维持自动判定文案 —— 自动判定的
-  // 「限时字体」语义上不是「已购买」，所以不能共用 paid 的旧文案。
-  const manualCls = normalizeCopyright(copyrightOverride ?? null);
-  const purchasedText = copyrightExpiry
-    ? t("copyright.purchasedWithDate", { date: copyrightExpiry })
-    : t("copyright.purchasedBadge");
-  const licText =
-    manualCls === "paid"
-      ? t("copyright.paidBadge")
-      : manualCls === "timelimited"
-        ? purchasedText
-        : t(`copyright.${licCls}` as TKey);
-  const licTitle = licExpired
-    ? `${t("copyright.expiryDate")}: ${copyrightExpiry} — ${t("copyright.expired")}`
-    : manualCls === "paid"
-      ? t("copyright.paidBadge")
-      : manualCls === "timelimited"
-        ? purchasedText
-        : licCls === "timelimited" && copyrightExpiry
-          ? `${t("copyright.expiryDate")}: ${copyrightExpiry}`
-          : t("detail.copyright");
+  const {
+    cls: licCls,
+    expired: licExpired,
+    text: licText,
+    title: licTitle,
+  } = copyrightBadgeModel(family.faces, copyrightOverride, copyrightExpiry, t);
 
   const system = isSystemFamily(family);
   const members = [

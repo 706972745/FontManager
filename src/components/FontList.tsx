@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { Lock } from "lucide-react";
 import { PillToggle } from "../design/primitives/PillToggle";
 import { formatBytes } from "../lib/fontLoader";
@@ -32,6 +32,14 @@ export function FontList({ families }: { families: Family[] }) {
     () => buildMembership(families, snapshots, collections, collectionFaces, faceKey),
     [snapshots, collections, collectionFaces, families],
   );
+
+  /**
+   * 选中集合：行内原来逐行 `selection.includes(fam.name)`，可见行一多就是
+   * 「行数 × 选中数」的线性查找。这里一次建成 `Set`，每行降成 O(1)；
+   * 引用跟着 `selection` 走（它本身是 store 里的稳定数组），不会给 memo 化的行
+   * 造出「每次渲染都变」的 props。
+   */
+  const selectedSet = useMemo(() => new Set(selection), [selection]);
 
   const virtualizer = useVirtualizer({
     count: families.length,
@@ -84,7 +92,7 @@ export function FontList({ families }: { families: Family[] }) {
                 fam={fam}
                 mem={mem}
                 hasMem={!!mem && (mem.snaps.length > 0 || mem.colls.length > 0)}
-                selected={selection.includes(fam.name)}
+                selected={selectedSet.has(fam.name)}
                 revealed={revealed === fam.name}
                 top={item.start}
                 onSelect={selectWith}
@@ -107,8 +115,14 @@ export function FontList({ families }: { families: Family[] }) {
  * `revealed` 是**跳转**专用的临时态（搜索建议点了这个族）：只在这 1.7s 里给行铺一层
  * 强调色底 —— 选中本身已经是常驻蓝线了，只靠线的话「刚跳过来」和「本来就在这儿」
  * 看不出区别。三者语义互斥地叠加：hover 灰线 / selected 蓝线 / revealed 临时底线。
+ *
+ * **为什么要 `memo`**：虚拟化只减 DOM 节点数，不会自动拦住可见行的重渲染 —— 选中状态、
+ * 滚动状态一变，父组件重渲染时整个可见区间都会重新求值。`families` 与 `membership`
+ * 都是 `useMemo` 的产物，父层给的行 props 也是稳定引用，所以没变化的行在这里直接命中
+ * 浅比较。行内自己的 store 订阅照常生效，这不是「冻结渲染」。
+ * （`selected` 由父层的 `Set` 判定，见上；不要为此给所有回调机械加 `useCallback`。）
  */
-function ListRow({
+const ListRow = memo(function ListRow({
   fam,
   mem,
   hasMem,
@@ -216,4 +230,4 @@ function ListRow({
       </span>
     </div>
   );
-}
+});

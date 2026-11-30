@@ -73,7 +73,6 @@ body,
      两个界面弧度从此同一个来源，形变途中也不会再闪直角。 */
   border-radius: var(--qb-radius, 8px);
   overflow: hidden;
-  overflow: hidden;
   isolation: isolate;
   /* 颜色走令牌：默认宝蓝（浅色 #1b4fe0 / 深色 #5b8cff）；
      --frame-glow-main 由设置页写入（2.7.5），用户自选颜色时覆盖默认。
@@ -390,7 +389,7 @@ body,
 .nav-kbd {
   position: relative;
   z-index: 1;
-  font-size: 10px;
+  font-size: var(--fs-10);
   min-width: 18px;
   padding: 1px 5px;
   opacity: 0.75;
@@ -1276,11 +1275,12 @@ body,
   color: var(--font-pending);
 }
 
+/* 字重区外层：只做裁剪，是 `height: 0 ↔ auto` 那个动画节点。
+   纵向间距一律放在 `.card-styles-inner`（本文件后段）—— 写在动画节点上时，
+   高度收到 0 仍留着 padding + border 的最小占位、margin 也完全不参与高度动画，
+   AnimatePresence 卸载那一帧这截残余才消失，下一张卡会往下跳（2026-11-30 LB-08）。 */
 .card-styles {
   overflow: hidden;
-  margin-top: 10px;
-  padding-top: 4px;
-  border-top: 1px solid rgba(var(--ink-rgb), 0.05);
 }
 .list-wrap {
   display: flex;
@@ -2727,7 +2727,7 @@ h2.detail-title.copy-name {
   min-width: 22px;
   height: 15px;
   padding: 0 2px;
-  font-size: 10px;
+  font-size: var(--fs-10);
   font-weight: 700;
   letter-spacing: 0.2px;
   line-height: 1;
@@ -2823,7 +2823,7 @@ h2.detail-title.copy-name {
   padding: 4px 8px;
   border-radius: 5px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 10px;
+  font-size: var(--fs-10);
   line-height: 1.4;
   color: var(--text-secondary);
   background: rgba(var(--scrim-rgb), 0.6);
@@ -3807,7 +3807,7 @@ h2.detail-title.copy-name {
   max-width: 132px;
   padding: 2px 4px 2px 7px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: var(--fs-10);
   font-weight: 500;
   line-height: 1.2;
   color: var(--text-secondary);
@@ -3826,13 +3826,13 @@ h2.detail-title.copy-name {
 }
 .specimen-styles {
   flex: none;
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--text-tertiary);
   white-space: nowrap;
 }
 .specimen-more {
   flex: none;
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--text-tertiary);
   padding: 1px 4px;
   border-radius: 999px;
@@ -4957,7 +4957,7 @@ h2.detail-title.copy-name {
     0 0 14px var(--accent-glow-soft);
 }
 .selection-kbd {
-  font-size: 10px;
+  font-size: var(--fs-10);
   min-width: 16px;
   padding: 0 4px;
   background: rgba(255, 255, 255, 0.16);
@@ -6145,7 +6145,7 @@ h2.detail-title.copy-name {
 /* 标签到期的红色小字（用户 2026-11-13：到期日直接删标签，日期要显眼） */
 .tag-expiry-date {
   color: var(--expiry-red);
-  font-size: 10px;
+  font-size: var(--fs-10);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
@@ -6806,7 +6806,7 @@ body.ui-fade-out .app-frame {
 .qb-title {
   flex: none;
   min-width: 44px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   line-height: 16px;
   letter-spacing: 0.02em;
   color: var(--qb-fg-2);
@@ -6817,7 +6817,7 @@ body.ui-fade-out .app-frame {
   flex: none;
   margin-left: -4px;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   line-height: 20px;
   color: var(--qb-fg);
@@ -6857,7 +6857,7 @@ body.ui-fade-out .app-frame {
   outline: 0;
   background: none;
   color: var(--qb-fg);
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-family: var(--font-ui);
 }
 .qb-search input::placeholder {
@@ -6890,7 +6890,7 @@ body.ui-fade-out .app-frame {
   min-width: 28px;
   padding: 0;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--qb-fg-2);
   transition: background var(--t-quick) ease, color var(--t-quick) ease;
 }
@@ -6934,7 +6934,7 @@ body.ui-fade-out .app-frame {
   box-shadow: none;
 }
 .qb-bar-2 .topbar-field input {
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--qb-fg);
 }
 .qb-bar-2 .topbar-field input::placeholder {
@@ -6957,7 +6957,7 @@ body.ui-fade-out .app-frame {
   font-size: var(--fs-9);
 }
 .qb-a-lg {
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 
 .qb-bar-2 .topbar-size {
@@ -6985,7 +6985,7 @@ body.ui-fade-out .app-frame {
   min-width: 38px;
   margin-left: -2px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 500;
   line-height: 16px;
   text-align: right;
@@ -7123,16 +7123,19 @@ body.ui-fade-out .app-frame {
 }
 /**
  * 一行 = 底部一条发丝线 + 六列网格（设计 R2 §4.5）。
- * 列起点 x：24（锚点）→ 56（Aa）→ 100（内容）→ 366（许可）→ 428（★）→ 446（› N）→ 474。
+ * 列起点 x：24（锚点）→ 56（Aa）→ 100（内容）→ 346（许可）→ 408（★）→ 426（› N）→ 474。
  * 合计 450 = 窗口宽 498 − 左右各 24；窗口变宽时只有第 3 列（内容）跟着长，
  * 右侧状态列永远贴在同一条竖线上，竖着扫一眼就能比。
+ *
+ * 最后一列（› N）是 48px 而不是 28px：列里要同时放 11px 箭头和「20/20」这类计数，
+ * flex 右对齐时 28px 盛不下，内容会向左溢出压住星标（星标与计数挤在同一小段）。
  *
  * 0 卡片、0 圆角、0 阴影：层级只靠 9 / 11 / 13 / 32 四级字号与发丝线建立。
  */
 .qb-item {
   position: relative;
   display: grid;
-  grid-template-columns: 32px 44px minmax(0, 1fr) 62px 18px 28px;
+  grid-template-columns: 32px 44px minmax(0, 1fr) 62px 18px 48px;
   align-items: start;
   min-height: 112px;
   padding: 14px var(--qb-pad) 10px;
@@ -7262,7 +7265,7 @@ body.ui-fade-out .app-frame {
 /* Aa 列：13px、跟随该字族本身（不是装饰，是「这个族长什么样」的第一个证据） */
 .qb-item-glyph {
   grid-column: 2;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 400;
   line-height: 14px;
   letter-spacing: -0.01em;
@@ -7278,7 +7281,7 @@ body.ui-fade-out .app-frame {
 }
 /* 族名用界面字体，不跟随字体本身：11px / 600，是「标签」不是主角 */
 .qb-item-name {
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 600;
   line-height: 14px;
   color: var(--qb-fg);
@@ -7315,7 +7318,7 @@ body.ui-fade-out .app-frame {
   overflow: hidden;
   /**
    * 向右借道（用户 2026-11-10，同日二改收窄）：
-   * 示例文字原来只在第 3 列里，右边被「未知(62) + 星级(18) + 展开(28)」挡住，
+   * 示例文字原来只在第 3 列里，右边被「未知(62) + 星级(18) + 展开(48)」挡住，
    * 32px 字只够显示半行就硬裁。第一版把 108px 全吃掉，一行铺到行内边距上 ——
    * 用户看过之后说「太宽了」，要右缘落在**未知文字与星级图标中间**（他画了红框）。
    * 所以只借 62px 那列里的 52px，右缘停在星级列左缘前 10px：
@@ -7431,19 +7434,25 @@ body.ui-fade-out .app-frame {
   line-height: 10px;
 }
 
-/* › N：状态组最后一列，右对齐到内容右边界 */
+/* › N：状态组最后一列，右对齐到内容右边界。
+   48px 内要放「箭头 + 20/20」：撑满整列并右对齐，计数用等宽数字，宽度够、不被星标吃掉。 */
 .qb-item-expand {
   grid-column: 6;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 1px;
+  min-width: 48px;
+  width: 100%;
+  justify-self: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   height: 20px;
   margin-top: -3px;
   padding: 0 3px;
   border: 0;
   background: none;
-  font-size: 11px;
+  font-size: var(--fs-11);
   line-height: 14px;
   color: var(--qb-fg-2);
   cursor: pointer;
@@ -7471,7 +7480,7 @@ body.ui-fade-out .app-frame {
    照设计稿写 420 会正好压在默认宽度上（2026-11-10 就是这么踩的）。 */
 @media (max-width: 400px) {
   .qb-item {
-    grid-template-columns: 32px minmax(0, 1fr) 62px 18px 28px;
+    grid-template-columns: 32px minmax(0, 1fr) 62px 18px 48px;
   }
   .qb-item-glyph {
     display: none;
@@ -7491,26 +7500,30 @@ body.ui-fade-out .app-frame {
 }
 
 /* 速览里就地展开的字重列表（行本身是 .face-line，与完整界面共用一套）。
-   落在网格第二行、从内容列一直铺到右边界，行高由内容决定（虚拟列表实测）。 */
+   落在网格第二行、从内容列一直铺到右边界，行高由内容决定（虚拟列表实测）。
+   外层只是裁剪层：展开/收起走 height 0↔auto（与完整界面 `.card-styles` 同一套动作，
+   2026-11-11 审计 P0-1）。没有 overflow:hidden 的话，动画途中字重行会溢出行外，
+   看起来像「先长出来再收回去」。纵向间距全部在内层 `.qb-faces-inner`（2026-11-30 LB-08）。 */
 .qb-faces {
   grid-column: 3 / -1;
   grid-row: 2;
+  overflow: hidden;
+}
+/* 内层负责排版与纵向间距：它跟着内容被外层一起裁掉，高度到 0 时不留残余占位 */
+.qb-faces-inner {
   display: flex;
   flex-direction: column;
   gap: 1px;
   margin-top: 8px;
   padding-top: 5px;
   border-top: 1px solid var(--qb-hair);
-  /* 展开/收起走 height 0↔auto（与完整界面 `.card-styles` 同一套动作，2026-11-11 审计 P0-1）：
-     没有 overflow:hidden 的话，动画途中字重行会溢出行外，看起来像「先长出来再收回去」。 */
-  overflow: hidden;
 }
 /**
  * 窄档（≤400）里「Aa」列没了，网格从 6 列变 5 列，字重列表要跟着从第 2 列起。
  *
  * ⚠️ 这条**必须写在上面基础规则之后**：之前它放在 6713 行那个大媒体查询块里，
  * 而基础规则在 6739 行 —— 同优先级、后写的胜，于是窄档下这条永远不生效，
- * `.qb-faces` 仍按 `grid-column: 3 / -1` 落在「许可(62) + ★(18) + 计数(28)」
+ * `.qb-faces` 仍按 `grid-column: 3 / -1` 落在「许可(62) + ★(18) + 计数(48)」
  * 这三列上，整块只有 108px 宽，字重名全被截成「Narr…」（用户 2026-11-10 截图）。
  */
 @media (max-width: 400px) {
@@ -7670,7 +7683,7 @@ body.ui-fade-out .app-frame {
   border-radius: 4px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--fs-11);
   line-height: 1.4;
   cursor: pointer;
   flex-shrink: 0;
@@ -8121,7 +8134,7 @@ body.ui-fade-out .app-frame {
   position: relative;
   height: 32px;
   border-radius: 0;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--ui-fg-2);
   background: transparent;
 }
@@ -8244,7 +8257,7 @@ body.ui-fade-out .app-frame {
   min-height: 16px;
 }
 .card-name {
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 500;
   line-height: 16px;
   color: var(--ui-fg);
@@ -8289,9 +8302,15 @@ body.ui-fade-out .app-frame {
   line-height: 1.15;
   color: var(--ui-fg);
 }
-/* 样式数那一行 / 字重列表：与速览同一套 face-line */
+/* 样式数那一行 / 字重列表：与速览同一套 face-line。
+   外层只负责左缩进（裁剪与动画在文件前段的 `.card-styles` 上）。 */
 .card-styles {
   margin-left: 22px;
+}
+/* 纵向间距（间距 / 发丝线 / 上内边距）只留在这里：它跟着内容一起被外层裁剪，
+   动画到 0 时连间距一起收掉，不会留下残余占位（2026-11-30 LB-08）。 */
+.card-styles-inner {
+  margin-top: 10px;
   border-top: 1px solid var(--ui-line);
   padding-top: 6px;
 }
@@ -8301,7 +8320,7 @@ body.ui-fade-out .app-frame {
   grid-template-columns: minmax(0, 1fr) 64px 96px 120px 64px;
   padding: 12px 24px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   font-weight: 500;
   letter-spacing: 0.04em;
   text-transform: none;
@@ -8313,7 +8332,7 @@ body.ui-fade-out .app-frame {
   grid-template-columns: minmax(0, 1fr) 64px 96px 120px 64px;
   height: 32px;
   padding: 0 24px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--ui-fg);
   border-bottom: 1px solid var(--ui-line);
   background: transparent;
@@ -8369,12 +8388,12 @@ body.ui-fade-out .app-frame {
 .list-row .col-format {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--ui-fg-2);
   text-align: right;
 }
 .list-row .col-styles {
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--ui-fg-3);
 }
 
@@ -8401,7 +8420,7 @@ body.ui-fade-out .app-frame {
 }
 .detail-meta dd {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--ui-fg);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -9291,7 +9310,7 @@ body.ui-fade-out .app-frame {
   border-radius: 2px;
   border: 1px solid var(--pl-stroke-control);
   background: var(--pl-control);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--pl-fg2);
 }
 :root:not([data-theme="light"]) .settings-plugin-group .settings-add-folder {
@@ -9412,13 +9431,13 @@ body.ui-fade-out .app-frame {
   min-width: 0;
 }
 .settings-plugins-more .settings-translate-title {
-  font-size: 11px;
+  font-size: var(--fs-11);
   font-weight: 500;
   color: var(--pl-fg);
   gap: 6px;
 }
 .settings-plugins-more .settings-translate-text .settings-sub {
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--pl-fg2);
   text-transform: none;
   letter-spacing: 0;
@@ -9426,7 +9445,7 @@ body.ui-fade-out .app-frame {
 }
 .settings-plugins-url {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--pl-accent);
   margin-top: 4px;
 }
@@ -9435,7 +9454,7 @@ body.ui-fade-out .app-frame {
   border-radius: 2px;
   border: 1px solid var(--pl-stroke-control);
   background: var(--pl-control);
-  font-size: 10px;
+  font-size: var(--fs-10);
   color: var(--pl-fg2);
 }
 .settings-plugins-more .settings-data-btn:hover:not(:disabled) {
@@ -9504,7 +9523,7 @@ body.ui-fade-out .app-frame {
    13px Medium 的正体标题。这里只动设置弹窗内的标题，详情面板的 `.detail-heading`
    继续用 R4 那套。 */
 .settings-panel .detail-heading {
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
@@ -11917,7 +11936,7 @@ body.tour-qb .qb-actions .qb-btn-text {
   flex: none;
 }
 .shortcuts-panel .compare-title {
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-weight: 600;
   gap: 0;
 }
@@ -12007,10 +12026,12 @@ body.tour-qb .qb-actions .qb-btn-text {
   color: var(--text-tertiary);
 }
 
-/* 分组坞头部的「当前分组」chip：与标签 chip 同一套形状，分组没有标签色，
-   用强调色补 --tc；名称沿用 .tag-dock-filter-name 的省略号。 */
+/* 分组坞头部的「当前分组」chip：与标签 chip 同一套形状。
+   分组本身没有标签色，所以 --tc 用**中性色**（与没配色的标签 `.tag-c-none` 同源），
+   不再借用强调色 —— 蓝色会让「当前分组」看起来像个可点的链接 / 选中态；
+   名称沿用 .tag-dock-filter-name 的省略号。 */
 .tag-dock-filter.coll-filter {
-  --tc: var(--ui-accent);
+  --tc: var(--text-tertiary);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -12035,7 +12056,7 @@ body.tour-qb .qb-actions .qb-btn-text {
 .set-group .settings-section > .detail-heading {
   padding: 12px 14px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-weight: 600;
   text-transform: none;
   letter-spacing: 0;
