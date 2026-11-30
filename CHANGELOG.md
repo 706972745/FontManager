@@ -30,6 +30,20 @@ All notable changes to FontManager are documented here. The format follows
 - 按授权分类列字体改为翻页拉全量：`unknown` 分类从 1664 个字族恢复到 3790 个字族 / 5391 个字面。
 - 字体列表支持 `offset` 翻页（上限 200 条/页，超限给出分页示例而不是静默截断）。
 - 服务端返回的非 JSON 错误正文（如 422 的纯文本）不再被丢弃，会进错误信息。
+- **装在非默认目录时 MCP 连不上**：此前只认四个固定位置（环境变量、`ZFM_DATA_DIR`、
+  `%LOCALAPPDATA%\FontManager`、`%APPDATA%\FontManager`），程序装在 `D:\Tools\FontManager` 这类
+  自定义目录时全部落空，只能手设环境变量。现在按 19 条链式候选查找：环境变量 → 注册表
+  `InstallLocation`（含 32 位视图）→ `%LOCALAPPDATA%` / `Programs` / `Program Files` → `%APPDATA%`
+  → 桌面 / 文档 / 下载 → 各盘符下的 `FontManager`。上次运行留下、进程已退出的 `api.json` 会被识别并
+  跳过，不会再拿死端口去连。
+- **连不上时只说「fetch failed」**：现在会给出实际请求的地址、读的是哪份 `api.json`、底层错误码，
+  以及「打开 FontManager 后重试」这类可执行下一步；日志里「正在使用哪份配置」也改为报真正连上的那份。
+- MCP 工具从 11 个增加到 16 个：新增 `uninstall_plugin`（需显式 `confirm`，只会删插件根目录下一层，
+  先停用再删）、`install_plugin`、`set_plugin_enabled`、`list_plugins`、`list_runtimes`。
+- 字体与快照类返回默认瘦身：`list_fonts` 50 条从 86.6KB 降到 17.8KB，`list_snapshots`
+  从 188KB 降到 480B，需要完整字段时传 `full: true`。
+- `apply_snapshot` 的工具描述明确写出「快照之外、当前已启用的库内字体会被停用」，并在实际停用了
+  字体时返回警告与恢复建议 —— 它此前被当成只读操作。
 
 ## [2.8.6] — 2026-11-28
 
