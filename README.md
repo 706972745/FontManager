@@ -19,7 +19,7 @@ and MCP when you want your tools to join in.
 <br>
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-gray?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.8.6-gray?style=flat-square)](../../releases)
+[![Version](https://img.shields.io/badge/Version-2.8.7-gray?style=flat-square)](../../releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows-gray?style=flat-square)](#-platform-notes)
 [![Languages](https://img.shields.io/badge/Languages-9-gray?style=flat-square)](#-translations)
 [![Built with Tauri](https://img.shields.io/badge/Built%20with-Tauri%20v2-gray?style=flat-square)](https://tauri.app)
@@ -45,6 +45,8 @@ and MCP when you want your tools to join in.
 ---
 
 ## 🆕 What's new
+
+**2.8.7 — Applying a snapshot no longer registers a duplicate of every same-named font copy in Windows (it used to add `Font Name (2)` entries for 100+ copies); font activation through the local API / MCP now shows up immediately when you query the list; the `allow dangerous operations` switch is written to `api.json` right away instead of after a restart; the MCP server finds the app in custom install locations without any environment variable, and plugins can now be listed, installed, enabled and uninstalled over MCP (11 → 16 tools)**
 
 **2.8.6 — The quick panel's expand/collapse animation is rebuilt: it no longer resizes the OS window on every frame (the one thing a 165Hz display could never keep up with), so it stops stuttering and runs 45% faster — 180ms instead of 325ms; expansion now starts from 0px, and the one-frame "flash fully open" on expand is gone**
 
@@ -1031,7 +1033,7 @@ The copyright notice is kept in [LICENSE](LICENSE), as the GPL requires.
 <br>
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-gray?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-2.8.6-gray?style=flat-square)](../../releases)
+[![Version](https://img.shields.io/badge/Version-2.8.7-gray?style=flat-square)](../../releases)
 [![Platform](https://img.shields.io/badge/平台-Windows-gray?style=flat-square)](#-平台说明)
 [![Languages](https://img.shields.io/badge/界面语言-9种-gray?style=flat-square)](#-翻译)
 [![Built with Tauri](https://img.shields.io/badge/构建于-Tauri%20v2-gray?style=flat-square)](https://tauri.app)
@@ -1057,6 +1059,8 @@ The copyright notice is kept in [LICENSE](LICENSE), as the GPL requires.
 ---
 
 ## 🆕 最近更新
+
+**2.8.7 —— 应用快照不再把同名副本逐个注册进系统（旧版会给上百份副本各加一条「名字 (2)」）；通过本地 API / MCP 启停字体后，查询到的启用状态立刻刷新；「允许重大操作」开关切换后立刻写进 api.json，不用再重启软件；MCP 装在自定义目录也能自动找到程序、不用再设环境变量，插件可以直接用 MCP 列出 / 安装 / 启用 / 卸载（工具 11 → 16 个）**
 
 **2.8.6 —— 速览展开 / 收起动画重做：不再每帧改系统窗口尺寸（165Hz 屏上唯一跟不上的那件事），所以不再一卡一卡，而且快了 45%（325ms → 180ms）；展开从 0px 起，展开时「闪一下全展开」也修掉了**
 

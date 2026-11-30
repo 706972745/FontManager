@@ -4,6 +4,47 @@ All notable changes to FontManager are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.8.7] — 2026-11-30
+
+### 修复
+
+- **「应用快照」会往系统里多注册一批同名字体（`xxx (2)`）**：判「某个字面在不在快照里」用的是
+  PostScript 名，而同一个 PostScript 名在库里可能有多份副本（`54.library\images\*.info\` 下就有一批）。
+  按名匹配会把所有副本都当成「在快照里」，再看「它当前没启用」就逐个去启用 —— 实测对「刚建的自身快照」
+  执行应用，返回 `activated:130`，其中 101 条是这种副本，注册表因此长出 `Noto Serif Bold (2) (TrueType)`
+  这类条目。现在：同一个名字只要有一份已启用就算满足，全都未启用也只启用一份；启停按文件路径去重
+  （`.ttc` 一个字面文件多个字体不再重复计数）。同一个快照连续应用两次，结果稳定不变。
+- **通过本地 API / MCP 启停字体后，查询到的启用状态不刷新**：查询读的是扫描结果的缓存，而缓存里的
+  启用状态只在扫描时算过一次；启停只改了系统和登记表，没回写缓存 —— 于是「启用成功」之后立刻查询还是
+  `未启用`，调用方只能靠翻日志确认。现在启停结束后按真实注册状态回写缓存里受影响的那些字体，
+  失败的路径不会显示成已生效。
+- **切换「允许重大操作」开关后 `api.json` 不更新**：那个文件只在服务启动时写一次，单改开关不会重启服务，
+  于是文件里的开关一直是启动时的值，客户端读它就会误判成「危险操作没开」。现在切换后立刻就地更新这一个
+  字段，`startedAt` / `pid` / 端口 / 令牌一字不动（客户端靠它们判断是不是同一个实例）。
+
+### 改进（本地 API / MCP）
+
+- MCP 工具从 10 个增加到 11 个：新增 `delete_snapshot`（此前只能直连 HTTP 删快照）。
+- `rate_font` 现在拒绝 0–5 之外的星级：服务端对 `stars > 5` 的行为是**删除评分**，此前一条越界请求就能
+  静默抹掉评分。
+- 按授权分类列字体改为翻页拉全量：`unknown` 分类从 1664 个字族恢复到 3790 个字族 / 5391 个字面。
+- 字体列表支持 `offset` 翻页（上限 200 条/页，超限给出分页示例而不是静默截断）。
+- 服务端返回的非 JSON 错误正文（如 422 的纯文本）不再被丢弃，会进错误信息。
+- **装在非默认目录时 MCP 连不上**：此前只认四个固定位置（环境变量、`ZFM_DATA_DIR`、
+  `%LOCALAPPDATA%\FontManager`、`%APPDATA%\FontManager`），程序装在 `D:\Tools\FontManager` 这类
+  自定义目录时全部落空，只能手设环境变量。现在按 19 条链式候选查找：环境变量 → 注册表
+  `InstallLocation`（含 32 位视图）→ `%LOCALAPPDATA%` / `Programs` / `Program Files` → `%APPDATA%`
+  → 桌面 / 文档 / 下载 → 各盘符下的 `FontManager`。上次运行留下、进程已退出的 `api.json` 会被识别并
+  跳过，不会再拿死端口去连。
+- **连不上时只说「fetch failed」**：现在会给出实际请求的地址、读的是哪份 `api.json`、底层错误码，
+  以及「打开 FontManager 后重试」这类可执行下一步；日志里「正在使用哪份配置」也改为报真正连上的那份。
+- MCP 工具从 11 个增加到 16 个：新增 `uninstall_plugin`（需显式 `confirm`，只会删插件根目录下一层，
+  先停用再删）、`install_plugin`、`set_plugin_enabled`、`list_plugins`、`list_runtimes`。
+- 字体与快照类返回默认瘦身：`list_fonts` 50 条从 86.6KB 降到 17.8KB，`list_snapshots`
+  从 188KB 降到 480B，需要完整字段时传 `full: true`。
+- `apply_snapshot` 的工具描述明确写出「快照之外、当前已启用的库内字体会被停用」，并在实际停用了
+  字体时返回警告与恢复建议 —— 它此前被当成只读操作。
+
 ## [2.8.6] — 2026-11-28
 
 ### 修复

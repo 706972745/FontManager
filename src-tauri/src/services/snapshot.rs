@@ -124,11 +124,88 @@ pub struct ApplyReport {
     pub missing: usize,
 }
 
+/// `apply` 的判定视图：一条 = 一个字面的「键 + 路径 + 是否系统字体 + 当前是否启用」。
+///
+/// 单独抽出来，是为了让「按 key 判差异」变成不碰 Store、不碰注册表的纯函数
+/// （[`plan_apply`]）：真正的 `apply` 要 `Store` 和注册表真值，单测里跑不起来，
+/// 而「同名副本被逐个启用」这条回归只能靠单测钉住。
+#[derive(Debug, Clone)]
+struct FaceView {
+    key: String,
+    path: String,
+    /// 系统字体（`FontSource::System`）：不进任何启停列表
+    system: bool,
+    /// 当前启用状态的真值来源见 [`apply`] 的注释
+    currently_active: bool,
+}
+
+/// 一组字面相对一份快照的差异：只排路径，不做任何副作用。
+#[derive(Debug, Default, PartialEq, Eq)]
+struct DiffPlan {
+    to_activate: Vec<String>,
+    to_deactivate: Vec<String>,
+    /// 快照里出现过、且库里确实有这个 key 的字面（`missing` 的反面）
+    matched: HashSet<String>,
+}
+
+/// 按 key 算差异：库内字面「该启的启、该停的停」。
+///
+/// 三条容易踩到的规则，都在这里收口：
+/// 1. **同一个 key 只动一份**。`create` 用 `face_key`（PostScript 名优先）去重，
+///    同名的多份副本里只有第一份进快照；早先这里按 key 匹配后逐个看「是否启用」，
+///    于是副本路径都没注册过 ⇒ 全被当成「该启未启」⇒ 逐个激活，注册表里长出一堆
+///    `Noto Serif Bold (2) (TrueType)`（2026-11-30 实测 101 条）。现在同 key 只要有
+///    一份已启用就算满足（系统字体那份也算 —— 它天然处于启用状态），全都未启用也只排
+///    **第一份**（系统只认一份，多启没有意义）。
+/// 2. **按 path 去重**。`.ttc` 的多个字面共用一个文件路径，过去会让 `faces` 计数虚高。
+/// 3. **系统字体既不进列表、也不进 `matched`**；非系统且对得上的 key 无论有没有动手
+///    都计入 `matched`，这样 `missing` 的语义保持「快照里有、这台机器上找不到」
+///    —— 系统条目那部分缺失由调用方按 `entry.system` 另行扣除（`missing` 的算法在
+///    [`apply`] 里，别指望 `matched` 帮你扣）。
+fn plan_apply(faces: &[FaceView], snap_keys: &HashSet<String>) -> DiffPlan {
+    // 先扫一遍「哪些 key 已经有一份处于启用状态」。必须整表扫完再决策，
+    // 不能边扫边判：启用那一条可能排在代码块最后，先遇到的那份副本就会白启一次。
+    //
+    // 这里**不能**排除系统字体：库里常有与 `C:\Windows\Fonts` 同 PostScript 名的副本，
+    // 系统那份 `is_active` 恒为 true，它天然就满足了这个 key 的启用需求；
+    // 把它滤掉会让键看起来「一份都没启用」，反手去启用库里那份未注册副本，
+    // 注册表里又多一条同名 `(2)`（2026-11-30 真机复跑暴露的那一类）。
+    let satisfied: HashSet<&str> = faces
+        .iter()
+        .filter(|f| f.currently_active && snap_keys.contains(&f.key))
+        .map(|f| f.key.as_str())
+        .collect();
+    let mut plan = DiffPlan::default();
+    let mut activate_paths: HashSet<&str> = HashSet::new();
+    let mut deactivate_paths: HashSet<&str> = HashSet::new();
+    // 本轮已经排过启用的 key：同 key 的后续副本不再看
+    let mut activate_queued: HashSet<&str> = HashSet::new();
+    for f in faces {
+        if f.system {
+            continue;
+        }
+        if snap_keys.contains(&f.key) {
+            plan.matched.insert(f.key.clone());
+            if satisfied.contains(f.key.as_str()) || !activate_queued.insert(f.key.as_str()) {
+                continue;
+            }
+            // 路径已被别的 key 排过（`.ttc` 同一文件）就不再重复排一次
+            if activate_paths.insert(f.path.as_str()) {
+                plan.to_activate.push(f.path.clone());
+            }
+        } else if f.currently_active && deactivate_paths.insert(f.path.as_str()) {
+            plan.to_deactivate.push(f.path.clone());
+        }
+    }
+    plan
+}
+
 /// 应用快照：库内字面「该启的启、该停的停」，系统字体不动，未在快照里的库内字体停用。
 ///
-/// 判定用的「当前是否启用」= `state.deactivated`（软件自己的登记），
-/// 与界面显示的开关状态同源；不用注册表探针，是为了避免「系统里手工装过」这种
-/// 软件不知道的情况被当成已启用而误停用。
+/// 判定用的「当前是否启用」= [`crate::activation::is_active`]：Windows 上是**注册表探针**
+/// （系统里手工装过的也算启用 —— 只看软件自己的台账会把它们误停用），其它平台是
+/// `state.deactivated` / `state.parked` 的反面。这里只负责取真值和落库，
+/// 差异计算全在纯函数 [`plan_apply`] 里。
 pub fn apply(store: &Store, name: &str) -> Result<ApplyReport, String> {
     let snap = get(store, name)?;
     let keys: HashSet<String> = snap.entries.iter().map(|e| e.key.clone()).collect();
@@ -136,34 +213,25 @@ pub fn apply(store: &Store, name: &str) -> Result<ApplyReport, String> {
     if faces.is_empty() {
         return Err("还没有扫描结果，无法应用快照：先让软件扫一次".into());
     }
-    let mut to_activate: Vec<String> = Vec::new();
-    let mut to_deactivate: Vec<String> = Vec::new();
-    let mut matched = HashSet::new();
-    {
+    let plan = {
         let state = store.0.lock().map_err(|e| e.to_string())?;
         let probe = crate::activation::probe();
-        for f in &faces {
-            if matches!(f.source, crate::font_types::FontSource::System) {
-                continue;
-            }
-            let key = super::fonts::face_key(f);
-            let in_snap = keys.contains(&key);
-            if in_snap {
-                matched.insert(key);
-            }
-            let currently_active = crate::activation::is_active(&probe, &state, f);
-            match (in_snap, currently_active) {
-                (true, false) => to_activate.push(f.path.clone()),
-                (false, true) => to_deactivate.push(f.path.clone()),
-                _ => {}
-            }
-        }
+        let views: Vec<FaceView> = faces
+            .iter()
+            .map(|f| FaceView {
+                key: super::fonts::face_key(f),
+                path: f.path.clone(),
+                system: matches!(f.source, crate::font_types::FontSource::System),
+                currently_active: crate::activation::is_active(&probe, &state, f),
+            })
+            .collect();
+        plan_apply(&views, &keys)
+    };
+    if !plan.to_activate.is_empty() {
+        super::fonts::set_paths_active(store, &plan.to_activate, true)?;
     }
-    if !to_activate.is_empty() {
-        super::fonts::set_paths_active(store, &to_activate, true)?;
-    }
-    if !to_deactivate.is_empty() {
-        super::fonts::set_paths_active(store, &to_deactivate, false)?;
+    if !plan.to_deactivate.is_empty() {
+        super::fonts::set_paths_active(store, &plan.to_deactivate, false)?;
     }
     // 系统字体不在启停流程里，快照里那部分永远「匹配不上」，不该算成缺失
     let system_keys = snap
@@ -174,12 +242,171 @@ pub fn apply(store: &Store, name: &str) -> Result<ApplyReport, String> {
         .collect::<HashSet<_>>();
     let missing = keys
         .iter()
-        .filter(|k| !matched.contains(*k) && !system_keys.contains(*k))
+        .filter(|k| !plan.matched.contains(*k) && !system_keys.contains(*k))
         .count();
     Ok(ApplyReport {
         snapshot: snap.name,
-        activated: to_activate.len(),
-        deactivated: to_deactivate.len(),
+        activated: plan.to_activate.len(),
+        deactivated: plan.to_deactivate.len(),
         missing,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(key: &str, path: &str, system: bool, currently_active: bool) -> FaceView {
+        FaceView {
+            key: key.to_string(),
+            path: path.to_string(),
+            system,
+            currently_active,
+        }
+    }
+
+    fn snap(keys: &[&str]) -> HashSet<String> {
+        keys.iter().map(|k| k.to_string()).collect()
+    }
+
+    /// 真实故障的复现：同一个 PostScript 名的三份副本，其中一份正常启用着。
+    /// 启用那份故意排在最后 —— 早先的单遍实现会先把前两份副本排进 `to_activate`。
+    #[test]
+    fn same_key_one_copy_active_activates_nothing() {
+        let faces = vec![
+            view("ps:notoserif-bold", "/库/NotoSerif-Bold.ttf", false, false),
+            view("ps:notoserif-bold", "/库/images/A.info/NotoSerif-Bold.ttf", false, false),
+            view("ps:notoserif-bold", "/库/images/B.info/NotoSerif-Bold.ttf", false, true),
+        ];
+        let plan = plan_apply(&faces, &snap(&["ps:notoserif-bold"]));
+        assert!(plan.to_activate.is_empty(), "同键已有一份启用，副本一份都不该启");
+        assert!(plan.to_deactivate.is_empty());
+        assert!(plan.matched.contains("ps:notoserif-bold"));
+    }
+
+    /// 真正的差异仍要执行，但只启一份，且是**第一份出现**的那条。
+    #[test]
+    fn same_key_all_inactive_activates_first_copy_only() {
+        let faces = vec![
+            view("ps:notoserif-bold", "/库/NotoSerif-Bold.ttf", false, false),
+            view("ps:notoserif-bold", "/库/images/A.info/NotoSerif-Bold.ttf", false, false),
+        ];
+        let plan = plan_apply(&faces, &snap(&["ps:notoserif-bold"]));
+        assert_eq!(plan.to_activate, vec!["/库/NotoSerif-Bold.ttf".to_string()]);
+        assert!(plan.to_deactivate.is_empty());
+    }
+
+    /// 不同 key 各按需启停；`.ttc` 的多字面共用一个 path，两个列表都要按 path 去重。
+    #[test]
+    fn different_keys_activate_and_deactivate_dedup_by_path() {
+        let faces = vec![
+            // 快照里有、当前未启用 ⇒ 启
+            view("ps:cmp#0", "/库/cmp.ttc", false, false),
+            // 同一个 .ttc 的第二个字面 ⇒ 同 path，不再重复排
+            view("ps:cmp#1", "/库/cmp.ttc", false, false),
+            // 快照里有、当前已启用 ⇒ 不动
+            view("ps:keep", "/库/keep.ttf", false, true),
+            // 快照里没有、当前已启用 ⇒ 停（同一 path 出现两次，只排一次）
+            view("ps:drop#0", "/库/drop.ttc", false, true),
+            view("ps:drop#1", "/库/drop.ttc", false, true),
+            // 快照里没有、当前也没启用 ⇒ 什么都不用做
+            view("ps:idle", "/库/idle.ttf", false, false),
+        ];
+        let plan = plan_apply(
+            &faces,
+            &snap(&["ps:cmp#0", "ps:cmp#1", "ps:keep"]),
+        );
+        assert_eq!(plan.to_activate, vec!["/库/cmp.ttc".to_string()]);
+        assert_eq!(plan.to_deactivate, vec!["/库/drop.ttc".to_string()]);
+    }
+
+    /// 系统字体一律不进任何列表（快照里有没有它都一样）。
+    #[test]
+    fn system_faces_are_never_touched() {
+        let faces = vec![
+            // 系统字体、在快照里、注册表探针说未启用 —— 也不许动
+            view("ps:sysfont", "/Windows/Fonts/sysfont.ttf", true, false),
+            // 系统字体、不在快照里、当前启用 —— 也不许停
+            view("ps:other", "/Windows/Fonts/other.ttf", true, true),
+        ];
+        let plan = plan_apply(&faces, &snap(&["ps:sysfont"]));
+        assert!(plan.to_activate.is_empty());
+        assert!(plan.to_deactivate.is_empty());
+        assert!(plan.matched.is_empty(), "系统字面不参与 matched，缺失数另由 system_keys 扣");
+    }
+
+    /// 系统字体不仅自己不动，**还能满足同 key 的启用需求**：库里那份同名副本不该被启。
+    /// 这类同名拷贝在 `字体库/54.library/images/*.info` 下很常见（`C:\Windows\Fonts` 已有
+    /// 字体的副本），2026-11-30 真机复跑时正是这一类漏网。
+    #[test]
+    fn system_copy_of_same_key_satisfies_library_duplicate() {
+        let faces = vec![
+            view("ps:cambria", r"C:\Windows\Fonts\cambria.ttc", true, true),
+            view("ps:cambria", "/库/images/A.info/cambria.ttc", false, false),
+        ];
+        let plan = plan_apply(&faces, &snap(&["ps:cambria"]));
+        assert!(
+            plan.to_activate.is_empty(),
+            "系统字体那份已启用，库里同名副本不该再启"
+        );
+        assert!(plan.to_deactivate.is_empty());
+        // 库内副本仍计入 matched（系统 key 由调用方按 entry.system 另行扣除）
+        assert!(plan.matched.contains("ps:cambria"));
+    }
+
+    /// **已知限制（既有语义，本卡不改，这条用例只是把它钉成可见的代价）**：
+    /// `.ttc` 的启停在 Windows 上是**文件粒度**（`is_active` 按 path 判），所以同一个
+    /// `.ttc` 里若只有部分字面在快照中，未在册的那个字面会把它那条 `path` 排进
+    /// `to_deactivate`，连带停掉在册字面；下一轮 apply 又因为「在册但已停用」启回来。
+    /// 触发条件：`take_snapshot{families:[…]}` 只收了一个 `.ttc` 里的部分字面，
+    /// 或快照建立后 `.ttc` 新增了字面（全量快照不会踩到：按 path 收的已启用字面全在册）。
+    /// 真要收口（「同 path 有任一 key 在册就不排停用」）不属于本卡验收范围，改了会动
+    /// 「库内不在快照里的字体照旧停用」这条不变量；届时把下面两处断言反过来即可。
+    #[test]
+    fn ttc_partial_snapshot_known_limitation_deactivates_shared_path() {
+        let faces = vec![
+            view("ps:dual#0", "/库/dual.ttc", false, true), // 在册、已启用 ⇒ 本该留
+            view("ps:dual#1", "/库/dual.ttc", false, true), // 不在册、已启用 ⇒ 整条 path 排停用
+        ];
+        let plan = plan_apply(&faces, &snap(&["ps:dual#0"]));
+        assert!(plan.to_activate.is_empty());
+        assert_eq!(
+            plan.to_deactivate,
+            vec!["/库/dual.ttc".to_string()],
+            "同 path 只在列表里出现一次，但这一次就把在册字面一起停掉了"
+        );
+
+        // 第二轮：整条 path 已停用，在册字面又变成「该启未启」⇒ 启回来。两次交替 = 非幂等。
+        let after = vec![
+            view("ps:dual#0", "/库/dual.ttc", false, false),
+            view("ps:dual#1", "/库/dual.ttc", false, false),
+        ];
+        let plan2 = plan_apply(&after, &snap(&["ps:dual#0"]));
+        assert_eq!(
+            plan2.to_activate,
+            vec!["/库/dual.ttc".to_string()],
+            "已知限制：连续两次 apply 会在「停用/启用」之间来回摆"
+        );
+    }
+
+    /// `matched` 覆盖快照里所有能对上的 key（不管有没有动手），没对上的才算缺失。
+    #[test]
+    fn matched_covers_every_resolvable_snapshot_key() {
+        let faces = vec![
+            view("ps:a", "/库/a.ttf", false, true),   // 在快照里、已启用
+            view("ps:b", "/库/b.ttf", false, false),  // 在快照里、本轮要启
+            view("ps:c#0", "/库/c.ttc", false, false), // 在快照里、同 path 两个 key
+            view("ps:c#1", "/库/c.ttc", false, false),
+            view("ps:x", "/库/x.ttf", false, true),   // 不在快照里
+        ];
+        let keys = snap(&["ps:a", "ps:b", "ps:c#0", "ps:c#1", "ps:gone"]);
+        let plan = plan_apply(&faces, &keys);
+        for k in ["ps:a", "ps:b", "ps:c#0", "ps:c#1"] {
+            assert!(plan.matched.contains(k), "{k} 应该计入 matched");
+        }
+        assert!(!plan.matched.contains("ps:gone"), "库里没有的 key 不该算 matched");
+        // 调用方的口径：missing = 快照 keys - matched - 系统 key
+        let missing = keys.iter().filter(|k| !plan.matched.contains(*k)).count();
+        assert_eq!(missing, 1);
+    }
 }
