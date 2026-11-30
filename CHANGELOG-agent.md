@@ -2,6 +2,26 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · 修 P0：`apply_snapshot` 不再给同名重复副本多启一份
+
+**做了什么**
+
+- **根因**：`services/snapshot.rs::apply` 用 `keys.contains(face_key(f))` 判「在不在快照里」——按 **PostScript 名**匹配，于是同名副本**全都被当成在册**；副本路径没注册过 ⇒ `is_active` 为 false ⇒ 逐个启用，往注册表塞 `Noto Serif Bold (2) (TrueType)` 这类条目。实测：对「刚建的自身快照」apply，旧版 `activated=130`（101 条落在 `字体库\54.library\images\*.info`）。
+- **修法**：把差异计算抽成纯函数 `plan_apply(&[FaceView], &HashSet<key>) -> DiffPlan`（不碰 Store、不碰注册表，才能单测）。语义四条：① 同 key 只要有一份已启用就算满足，全都未启用也只排**第一份**；② `satisfied` 必须**包含系统字体**（系统那份天然启用，滤掉它会让与系统字体同名的库内副本被重复注册）；③ 两个输出列表按 `path` 去重（`.ttc` 多字面共路径，过去把 `faces` 计数放大）；④ `matched` 只由非系统字面写入，`missing` 口径不变。
+- **顺序陷阱**：`satisfied` 必须整表先扫完再决策 —— 启用那一条可能排在最后（库根副本未注册、`images/*.info` 副本才是注册的那份），单遍「边扫边判」会先白启一次副本，正是线上 101 条的形态。单测把「已启用」样本故意排在第三位钉住这点。
+- **顺带修一处错注释**：`apply` 上方原写「判定用 `state.deactivated`」，实际代码从 1.3.0 起就是 `activation::is_active`（Windows 走注册表探针）。改的是注释，不是行为。
+- **真机验证**（`tauri build --no-bundle` 出的带前端版本，指向用户真实数据根）：`apply_snapshot` → `{"activated":0,"deactivated":0,"missing":0}`，29 阶段全绿、全量 `active` 零差异、`activation.log` 配平 1:1、P0 复发指纹 0 条。
+
+**涉及文件**：`src-tauri/src/services/snapshot.rs`、任务卡 `2026-11-30-snapshot-apply-dup`
+
+**自检**：G1 `OK` · G2 `✓ built in 6.28s` · G3 `573/572/0/1` · G4 `Finished 2.06s` · G5 `345 passed / 0 failed / 16 ignored` · G6 `FAIL 0 · WARN 2` · G7 `on` · M1 2 文件在范围内 · M2/M3 `PASS` · M6 `PASS` · M10 81 行 · M11 92 条无失效 · M15 `fast`（2 文件/294 行）· 真机 W4 29 阶段全绿
+
+**踩到的坑（留给下一次）**
+
+1. **`cargo build --release` 打不出能用的 App**：它不跑 `beforeBuildCommand`，前端资源没嵌进二进制 ⇒ 窗口起来、主界面空白（日志 `15 秒内主界面没被打开（前端可能挂了）`）。真机验证必须 `tauri build --no-bundle`；而 `tauri build` 内部调 `pnpm build`（本机 shim 坏）⇒ 先用 corepack 跑 `pnpm build`，再用 `--config '{"build":{"beforeBuildCommand":""}}'` 跳过。打包版比纯 Rust 版大 **1.33MB**，正好是前端主包体积 —— 这是「前端嵌没嵌进去」最快的判据。
+2. **别用「api.json 是否生成」判断程序是否卡死**：`target/release` 下的 exe 按 `install_dir()` 把数据根放在自己旁边（`target/release/data` = 空库、`apiEnabled` 默认关），永远不会有 `[api] 已监听` 与 `api.json`。我据此误判「环境起不了 GUI」，连试四轮。正确判据：窗口标题 + `/health.faces` 是否等于真实库规模（6895）。
+3. **验证「修复是否生效」必须先确认被测进程是新二进制**：MCP 连的是装着的那份 exe，源码改动不重编译就不生效；一轮 `activated=103` 的「失败」其实是又测了一遍旧程序（后来按 `activation.log` 全量复原了那 103 条）。
+
 ## 2026-11-30 · MCP 第二轮实测收尾 + MCP 层加固（10/10 工具覆盖）
 
 **做了什么**

@@ -1,54 +1,53 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-30 10:20（MCP 第二轮实测 + MCP 层加固；服务端 P0 待另开 slow 卡）
+> 最后更新：2026-11-30 11:45（P0 修复完成并真机验证；N1/N3 待另开 slow 卡）
 
 ## 目标（本次会话）
 
-用户给的是 `.zfm-mcp-test/REPORT.md`（11-30 上午的 MCP 实测）：「继续未完成的工作，按你推荐的修复；**先测试完成再修复**」。两步都做完了：
-① 补测剩下 4 个写入工具（10/10 工具全覆盖）→ ② 修 MCP 层暴露的 P1/P2。
-任务卡：`2026-11-30-mcp-hardening.md`（fast）。
+用户给的是 `.zfm-mcp-test/REPORT.md`：「继续未完成的工作，按你推荐的修复；先测试完成再修复」。三段都做完了：
+① 补测 4 个写入工具（10/10 覆盖）→ ② 修 MCP 层 P1/P2（提交 `8c09060`）→ ③ 修服务端 P0「apply_snapshot 给同名重复副本多启一份」并真机验证。
 
 ## 现状（一句话）
 
-MCP 服务已加固到 11 个工具并全量实测；**服务端有两个 P0/P1 未修**（`apply_snapshot` 误启用重复副本、`list_fonts.active` 写入后不刷新），都落在承重墙或 Rust 侧，需另开 slow 卡。
+MCP 服务 11 个工具全量实测通过；**P0 已修并按真机 29 阶段验证 `activated=0`**；下一步只剩 N1（`list_fonts.active` 不刷新）与 N3（`api.json.dangerous` 滞后），两者都在 LB 文件里，需人签。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 10/10 工具实测 | ✅ | `REPORT.md` §二/§七；`results/writepath.json` |
-| `rate_font` 越界拦截 + 字族存在性 | ✅ | `stars=6` 实测报错、不存在的族实测报错；`tests/mcpTools.test.ts` |
-| `fonts_by_license` 翻页拉全量 | ✅ | `unknown` → 3790 族 / 5391 面 / 3 页 / `truncated:false`（改前只 1664 族） |
-| `list_fonts` offset + limit≤200 | ✅ | `offset=2000` 返回 3 条 + `hasMore:true`；`limit=500` 报错 |
-| 422 正文透传 | ✅ | 单测断言错误文案含服务端原话 |
-| `delete_snapshot` | ✅ | 工具数 10 → 11 |
-| README 对齐实现 | ✅ | 工具表 11 行 + 分页约定 + 3 条已知限制 |
-| 令牌字面量清理 | ✅ | `.zfm-mcp-test/` 已进 `.gitignore`；`state.mjs` 现读 api.json |
-| G1/G2/G3 | ✅ | `OK` / `✓ built in 12.81s` / `573/572/0/1`（+19） |
+| 10/10 工具实测 | ✅ | `REPORT.md` §二/§七 |
+| MCP 层 8 条验收 | ✅ | `tests/mcpTools.test.ts` 19 条 + QA 独立复核 8/8 |
+| P0 修复（`plan_apply`） | ✅ | `snapshot.rs` 单文件；7 条针对性单测；G5 `345 passed` |
+| **真机 W4** | ✅ | `activated=0 / deactivated=0 / missing=0`，29 阶段全绿，P0 指纹 0；对照旧版 130 |
+| G1/G2/G3 | ✅ | `OK` / `✓ built in 6.28s` / `573/572/0/1` |
+| G4/G5 | ✅ | `Finished 2.06s` / `345 passed / 0 failed / 16 ignored` |
 | G6/G7 | ✅ | `FAIL 0 · WARN 2` / `on` |
-| M1/M2-M3/M6/M10/M11/M15 | ✅ | `通过：5 个改动文件` / `PASS` / `PASS` / 81 行 / 92 条无失效 / `fast（2 文件/83 行）` |
-| 系统复原 | ✅ | 注册表无 `AMDT`；快照回 `fthth/852`；收藏与评分回基线；103 个误启用路径已全停用 |
+| M1/M2-M3/M6/M10/M11/M15 | ✅ | 2 文件在范围内 / `PASS` / `PASS` / 81 行 / 92 条无失效 / `fast（2 文件/294 行）` |
+| 系统复原 | ✅ | 快照回 `fthth/852`；样本字族已停用；`activation.log` 配平 1:1 |
 
 ## 已做决策
 
-1. **修复分层**：MCP 层的校验/分页/文档本轮做掉（纯 Node，不碰承重墙）；服务端 4 条（`snapshot.rs` 的 apply 去重、`list_fonts.active` 回写、`api.json.dangerous` 重写、`rate_font` 服务端校验）留 slow 卡 —— 落点是 `api.rs`（LB-05）/`fonts.rs`（LB-09），按红线 1 需三问 + 人签。
-2. **MCP 严格校验是故意的**：服务端对参数宽容（`stars=6` 删评分、`license=abc` 返回空集合）会把 Agent 教成说错话，宁可在唯一入口处报错。
-3. **`limit` 上限 200 而不是静默夹断**：报错文案直接教怎么用 `offset` 翻页。
-4. **测试产物不进库**：`.zfm-mcp-test/` 含全量字面快照与一份旧令牌，永久 `.gitignore`。
+1. **修复分层**：MCP 层本轮做掉（纯 Node）；服务端 P0 走 fast 卡（`snapshot.rs` 非 LB）；N1/N3 在 `api.rs`(LB-05)/`fonts.rs`(LB-09)，按红线 1 需三问 + 人签，**未动**。
+2. **`satisfied` 必须含系统字体**：否则与系统字体同名的库内副本仍会被重复注册（我复核时揪出来的）。
+3. **`.ttc` 部分快照的非幂等**不在本卡改：会违背本卡验收第 6 条「库内不在快照里的照旧停用」，已钉成已知限制用例，收口需先改卡。
+4. **真机验证用 `tauri build --no-bundle`**，不用 `cargo build --release`（后者不带前端）。
+5. 安装目录的 exe 现在是**本地构建的修复版**（版本号仍 2.8.6）；原件备份在 `fontmanager.exe.orig-2.8.6`。下次正式发版会自动覆盖。
 
 ## 下一步（交接）
 
-1. **开 slow 卡修 N2（P0）**：`services/snapshot.rs::apply` 的 `in_snap` 判定要「同键只要有一个面已启用就跳过其余副本」，否则应用快照会持续污染注册表。影响 GUI 的「应用快照」，需回归。
-2. **开 slow 卡修 N1（P1）**：`set_paths_active` 之后回写 `services::fonts` 的快照（或让 `list_fonts` 现读 `state`/注册表），否则 API 写入永远读不回来。
-3. N3（`api.json.dangerous` 滞后）可与 N1 同卡（同文件 `api.rs`）。
-4. `rate_font {stars:0}` 不撤收藏，且没有「取消收藏」工具 —— 要么加工具，要么服务端改语义。
-5. 中文本地化名检索（`q=微软雅黑` 命中 0）属服务端搜索索引，未修。
+1. **开 slow 卡修 N1**：`set_paths_active` 之后回写 `services::fonts` 的快照（或让 `list_fonts` 现读真值），否则 API 写入永远读不回来——本轮所有真机判据只能靠 `activation.log` 绕开它。
+2. **N3 可与 N1 同卡**（同文件 `api.rs`）：`apply_prefs` 切换开关后重写 `api.json`，别再让 `dangerous` 字段停在启动时的旧值。
+3. **清注册表 27 条 `.info` `(2)` 存量残留**：必须走软件自己的停用流程，不许手删 HKCU 值。
+4. **发版后同步删 `mcp/README.md` 的「已知限制 1」**（apply 多启副本），那条只对已发布的 2.8.6 成立。
+5. 服务端 `rate_font` 校验（`api.rs`，LB-05）——MCP 层已拦，直连 HTTP 仍会越界删评分。
+6. `.ttc` 部分字面在册时的非幂等（需先改验收口径）。
+7. 清 `src-tauri/target/release/data`（本轮验证时该 exe 自建的草稿数据根，`target/` 被 gitignore）。
 
 ## 约束
 
-- 本轮**未动** `src-tauri/`，因此 G4/G5 未跑（也没有 Rust 改动可跑）。
-- 不碰 LB-01~LB-10；`.zfm-mcp-test/` 里的 `results/` 是只读证据。
-- MCP 服务保持零依赖（只有 `node:` 内置模块）。
+- 不碰 LB-01~LB-10；`.zfm-mcp-test/results/` 是只读证据。
+- MCP 服务保持零依赖（只用 `node:` 内置模块）。
+- 用户真实数据根的四份 `.bak-before-w4` 备份保留（10:23）。
 
 ## 上下文健康度
 
-测试与修复两段闭环，报告/卡/日志三处口径一致。下一段开工前先读本文件第「下一步」1、2 条，别把两件事合成一张卡（一个碰 LB-05、一个碰 LB-09，三问记录要分开写）。
+三段闭环，报告/两张卡/变更日志口径一致。下一轮开工先读「下一步」1、2（同一张卡，别拆两张——都是 `api.rs`）。
