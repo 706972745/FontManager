@@ -46,7 +46,7 @@ and MCP when you want your tools to join in.
 
 ## 🆕 What's new
 
-**2.8.7 — Applying a snapshot no longer registers a duplicate of every same-named font copy in Windows (it used to add `Font Name (2)` entries for 100+ copies); font activation through the local API / MCP now shows up immediately when you query the list; the `allow dangerous operations` switch is written to `api.json` right away instead of after a restart; the MCP server finds the app in custom install locations without any environment variable, and plugins can now be listed, installed, enabled and uninstalled over MCP (11 → 16 tools). The MCP server script also gained a stricter uninstall gate, a `bundled` guard and a paginated `list_families` (MCP 1.4.0) — it's a standalone file, so pull the new `mcp/index.mjs` to get it**
+**2.8.7 — Applying a snapshot no longer registers a duplicate of every same-named font copy in Windows (it used to add `Font Name (2)` entries for 100+ copies); font activation through the local API / MCP now shows up immediately when you query the list; the `allow dangerous operations` switch is written to `api.json` right away instead of after a restart; the MCP server finds the app in custom install locations without any environment variable, and plugins can now be listed, installed, enabled and uninstalled over MCP (11 → 16 tools). The MCP server script is also at **1.5.0** — a stricter uninstall gate, a `bundled` guard, a paginated `list_families`, a `license` whitelist that matches what the app actually stores (with `free` as an aggregate of `free_commercial` + `free_personal`), and `install_plugin` that stops a running plugin, waits for its process to exit and retries instead of leaving a half-updated folder. It's a standalone file, so pull the new `mcp/index.mjs` to get it**
 
 **2.8.6 — The quick panel's expand/collapse animation is rebuilt: it no longer resizes the OS window on every frame (the one thing a 165Hz display could never keep up with), so it stops stuttering and runs 45% faster — 180ms instead of 325ms; expansion now starts from 0px, and the one-frame "flash fully open" on expand is gone**
 
@@ -778,6 +778,13 @@ minted at enable time. **No FontManager change needed.** To see what you actuall
 
 ### 🤖 Hooking up MCP
 
+**Prerequisites**
+
+- **Grab `mcp/index.mjs` from the repository first** — the **installer does not ship it**,
+  so `C:\path\to\mcp\index.mjs` below must point at wherever you put it;
+- Node.js on the machine (the MCP server has zero dependencies, only `node:` builtins);
+- FontManager is running with the local API switch on (MCP runs on top of it).
+
 1. Enable the local API (MCP runs on top of it)
 2. Add an entry in your MCP client's config (use your own absolute path):
 
@@ -812,6 +819,16 @@ documented in **[mcp/README.md](mcp/README.md)**. Every list-style tool is slim 
 default (e.g. `list_families` returns 200 names + `total`, not the whole 88 KB
 table, and takes a `query` for "just tell me the exact name"); pass `full: true`
 when you really want everything.
+
+`license` (copyright bucket) takes `free / free_commercial / free_personal / paid / unknown`:
+the last four are the server's real values (`free_commercial` and `free_personal` are
+two *different* free licenses), while **`free` is an MCP alias** for
+`free_commercial + free_personal` (measured 957 + 184 = 1141 faces) —
+`fonts_by_license{license:"free"}` scans both buckets, unions the families and splits
+the counts in `breakdown`. `timelimited` **does not exist** on the server and is now
+rejected outright (it used to return an empty set, which read as "you have no free
+fonts"). Some faces have an empty `copyrightClass` (325 of them, measured) and match
+**no** bucket — that gap is what `coverage{faces,classified,unclassified}` reports.
 
 #### What can an agent actually do with it?
 
@@ -1070,7 +1087,7 @@ The copyright notice is kept in [LICENSE](LICENSE), as the GPL requires.
 
 ## 🆕 最近更新
 
-**2.8.7 —— 应用快照不再把同名副本逐个注册进系统（旧版会给上百份副本各加一条「名字 (2)」）；通过本地 API / MCP 启停字体后，查询到的启用状态立刻刷新；「允许重大操作」开关切换后立刻写进 api.json，不用再重启软件；MCP 装在自定义目录也能自动找到程序、不用再设环境变量，插件可以直接用 MCP 列出 / 安装 / 启用 / 卸载（工具 11 → 16 个）。MCP 脚本本身也升级到 1.4.0：卸载插件的确认闸门改成只认严格布尔、内置插件拒删、`list_families` 默认分页 —— 它是独立文件，想要这些改动请更新仓库里的 `mcp/index.mjs`**
+**2.8.7 —— 应用快照不再把同名副本逐个注册进系统（旧版会给上百份副本各加一条「名字 (2)」）；通过本地 API / MCP 启停字体后，查询到的启用状态立刻刷新；「允许重大操作」开关切换后立刻写进 api.json，不用再重启软件；MCP 装在自定义目录也能自动找到程序、不用再设环境变量，插件可以直接用 MCP 列出 / 安装 / 启用 / 卸载（工具 11 → 16 个）。MCP 脚本本身也升级到 **1.5.0**：卸载插件的确认闸门只认严格布尔、内置插件拒删、`list_families` 默认分页、`license` 取值对齐程序真实存的分类（`free` 是 `free_commercial` + `free_personal` 的聚合），`install_plugin` 撞上正在运行的插件会先停用、等进程退出再重试，不再留下「manifest 新、二进制旧」的半更新 —— 它是独立文件，想要这些改动请更新仓库里的 `mcp/index.mjs`**
 
 **2.8.6 —— 速览展开 / 收起动画重做：不再每帧改系统窗口尺寸（165Hz 屏上唯一跟不上的那件事），所以不再一卡一卡，而且快了 45%（325ms → 180ms）；展开从 0px 起，展开时「闪一下全展开」也修掉了**
 
@@ -1680,6 +1697,13 @@ curl.exe -X POST -H "Authorization: Bearer $($cfg.token)" -H "Content-Type: appl
 
 ### 🤖 接入 MCP（让 Agent 驱动你的字体库）
 
+**前置条件**
+
+- **先去仓库把 `mcp/index.mjs` 取到本地**（`mcp/` 目录下的 `index.mjs`）——
+  **安装包里不含它**，`C:\path\to\mcp\index.mjs` 这个路径要指向你实际放它的地方；
+- 机器上有 Node.js（MCP 服务器零依赖，只用 `node:` 内置模块）；
+- FontManager 在运行，且 设置 → 本地 API 的开关是打开的（MCP 靠它工作）。
+
 1. 设置 → 本地 API 开关打开（MCP 靠它工作）
 2. 在 MCP 客户端配置里加一项（路径换成自己的绝对路径）：
 
@@ -1709,6 +1733,15 @@ curl.exe -X POST -H "Authorization: Bearer $($cfg.token)" -H "Content-Type: appl
 以及运行时）详见 **[mcp/README.md](mcp/README.md)**。
 列表类工具默认都是瘦身口径：`list_families` 默认只回 200 个名字 + 总数（不是整张 88KB 的表），
 要找某个字族的准确名字传 `query` 就行；确实要全量再传 `full: true`。
+
+`license`（版权分类）的取值是 `free / free_commercial / free_personal / paid / unknown`：
+服务端的真值是后四个（`free_commercial` 与 `free_personal` 是两类不同的免费授权），
+而 **`free` 是 MCP 的聚合别名** = `free_commercial` + `free_personal`
+（实测 957 + 184 = 1141 个面），`fonts_by_license{license:"free"}` 会两类各扫一遍、
+字族取并集并在 `breakdown` 里分开报数。`timelimited` 在服务端**没有这个分类**，
+传进来会被明确拒绝（以前它静默返回空集合，看起来像「你库里没有免费字体」）。
+另外全库有一部分字面的 `copyrightClass` 是空的（实测 325 面），任何分类都查不到 ——
+`fonts_by_license` 的 `coverage{faces,classified,unclassified}` 就是在报这个缺口。
 
 #### Agent + 字体库能玩出什么？
 

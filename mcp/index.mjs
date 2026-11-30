@@ -37,6 +37,20 @@
  *   · 同工具对 `bundled:true` 的内置插件也照删 —— 内置插件随程序安装，删了升级也补不
  *     回来。现在一律拒删，只允许停用；另外返回体补了 `stopped`，说明「当时在跑，先停了」。
  *
+ * 1.5.0 这轮修的两条（都是「静默失败」那一类，比报错更难查）：
+ *   · `license` 白名单原来是 `["free","paid","timelimited","unknown"]`，而服务端 2.8.7 的
+ *     版权分类真值是 `copyrightClass ∈ {free_commercial:957, free_personal:184, paid:38,
+ *     unknown:5391}`（另有 325 面 copyrightClass 为空，任何分类都查不到）。于是
+ *     `license=free` 恒返回 `total:0`、`timelimited` 也是 0 —— Agent 拿到一个「看起来
+ *     正常」的空集合，就会答「你库里没有免费商用字体」。现在白名单对齐真值，`free`
+ *     保留成**聚合别名**（= free_commercial + free_personal，旧的调用不会突然报错），
+ *     `timelimited` 明确拒绝并指路；`fonts_by_license` 另外报 `coverage`（未分类缺口）。
+ *   · `install_plugin` 撞上「插件正在运行 → 二进制被占用（os error 32）」，以前只把
+ *     服务端那句 HTTP 400 原样甩出来 —— 而那一刻 **plugin.json 已经被覆盖成新版本、
+ *     可执行文件还是旧的**，`list_plugins` 还报 `error:null`，插件的状态就这么坏掉了。
+ *     现在是「检测 → 自动停用 → 轮询到 running=false → 重试一次 → 恢复启用」，
+ *     仍然失败也把「半更新」风险明确喊出来。
+ *
  * 为什么这里要写参数校验（2026-11-30 实测教训）：
  *   服务端对参数是宽容的 —— `stars=6` 会被当成 0（等于**删掉**刚打的分），
  *   `limit="abc"` 静默变 100，`license=abc` 静默返回空集合。Agent 拿到「看起来正常」
@@ -65,7 +79,7 @@ const CLIENT_NAME = (() => {
   if (!raw) return "mcp";
   return /^[a-z0-9._-]{1,40}$/.test(raw) ? `mcp:${raw}` : "mcp";
 })();
-const SERVER_INFO = { name: "fontmanager", version: "1.4.0" };
+const SERVER_INFO = { name: "fontmanager", version: "1.5.0" };
 
 /** `GET /fonts` 的默认/上限页大小。 */
 export const DEFAULT_LIST_LIMIT = 50;
@@ -77,7 +91,38 @@ const SERVER_PAGE_MAX = 2000;
 const LICENSE_MAX_PAGES = 20;
 const ERROR_BODY_LIMIT = 800;
 
-export const LICENSES = ["free", "paid", "timelimited", "unknown"];
+/**
+ * 服务端 `copyrightClass` 的四个真值（2.8.7 实测：free_commercial 957 面 /
+ * free_personal 184 / paid 38 / unknown 5391，另有 325 面 copyrightClass 为空）。
+ *
+ * 1.4.0 及以前这里是 `["free","paid","timelimited","unknown"]` —— 与服务端完全对不上：
+ * `license=free` 恒返回 `total:0`（服务端没有这个分类），`timelimited` 同样是 0。
+ * 服务端对不认识的分类不报错、只回空集合，于是「空」看起来和「真的没有」一模一样。
+ */
+export const LICENSE_CLASSES = ["free_commercial", "free_personal", "paid", "unknown"];
+
+/**
+ * `free` **不是**服务端的分类，是 MCP 层的聚合别名。
+ *
+ * 为什么留：1.4.0 之前所有文档、Prompt、Agent 记忆里都在用 `license:"free"`
+ * （「我的字体能免费商用吗」是最常见的问法）。直接删掉会让老调用变成硬错误 ——
+ * 「沉默的空」刚修完又换成「突然失败」并不更好。所以它是别名：
+ * `free` = `free_commercial` + `free_personal`（实测 957 + 184 = 1141 面）。
+ */
+export const LICENSE_ALIAS = "free";
+
+/** 工具 schema 里 `license` 的枚举值：别名在前（最常用），随后是服务端四个真值。 */
+export const LICENSES = [LICENSE_ALIAS, ...LICENSE_CLASSES];
+
+/**
+ * 别名 → 要扫的分类列表；真值 → 它自己。
+ * @param {string} license `parseLicense()` 的返回值
+ * @returns {string[]} 需要逐个扫描的服务端分类（至少 1 个）
+ */
+export function licenseClasses(license) {
+  if (license === LICENSE_ALIAS) return ["free_commercial", "free_personal"];
+  return [license];
+}
 
 // ───────────────────────────── 服务发现 ─────────────────────────────
 //
@@ -605,18 +650,40 @@ export function parseStars(raw) {
   return n;
 }
 
-/** `license`：只认服务端的四个分类。非法值过去会静默返回空集合。 */
+/**
+ * `license`：只认服务端的四个真值 + `free` 这个聚合别名。非法值过去会静默返回空集合。
+ *
+ * 两条「必须明说」的分支（1.5.0）：
+ *   · `timelimited` 是 1.4.0 白名单里的幽灵分类，服务端根本没有 —— 它恒为空。
+ *     静默回空正是「Agent 答错话」的源头，所以这里直接拒绝并指路到 `free`；
+ *   · 其它非法值（`xyz` / `expired`）也报错，文案里列出全部可取值。
+ *
+ * @param {unknown} raw 调用方传的 license
+ * @param {string} [name] 参数名（错误文案里用）
+ * @returns {string} 归一化后的小写取值（可能是别名 `free`）
+ */
 export function parseLicense(raw, name = "license") {
+  const all = LICENSES.join(" / ");
   if (raw === undefined || raw === null || String(raw).trim() === "") {
-    throw argError(`${name} 不能为空，只能是 ${LICENSES.join(" / ")}`);
-  }
-  const v = String(raw).trim().toLowerCase();
-  if (!LICENSES.includes(v)) {
     throw argError(
-      `${name}「${raw}」不认识，只能是 ${LICENSES.join(" / ")}`
+      `${name} 不能为空，只能是 ${all}` +
+        `（free = free_commercial + free_personal 的聚合别名）`
     );
   }
-  return v;
+  const v = String(raw).trim().toLowerCase();
+  if (LICENSES.includes(v)) return v;
+  if (v === "timelimited") {
+    throw argError(
+      `${name}「timelimited」在**服务端没有这个分类**，这个取值恒为空（` +
+        "服务端 copyrightClass 只有 free_commercial / free_personal / paid / unknown）；" +
+        `要找免费字体请用 ${name}:"${LICENSE_ALIAS}"` +
+        "（= free_commercial + free_personal 的聚合别名），或按需精确到其中一类"
+    );
+  }
+  throw argError(
+    `${name}「${raw}」不认识，只能是 ${all}` +
+      `（free = free_commercial + free_personal 的聚合别名）`
+  );
 }
 
 /** 字族名 / 快照名这类「必须是非空字符串」的参数。 */
@@ -748,8 +815,13 @@ export function projectMenus(menus) {
  * 为什么要投影：实测单条插件的 `description` 就有 1000+ 字（Adobe 套字器那条
  * 描述整个工作流），`requirements` / `settings` / `permissions` 也不短。整份
  * 响应 2.9KB，装十几个插件就是几十 KB —— 一次调用就能把会话上下文吃掉一大截。
- * Agent 平时只需要「叫什么、开没开、有没有报错」，所以默认只给这 9 个字段；
- * 需要 hooks / 权限 / 描述时显式传 `full: true`（那时返回服务端原始对象）。
+ * Agent 平时只需要「叫什么、开没开、进程在不在、有没有报错」，所以默认只给这
+ * 10 个字段；需要 hooks / 权限 / 描述时显式传 `full: true`（那时返回服务端原始对象）。
+ *
+ * `running` 是 1.5.0 补的第 10 个字段：服务端 `GET /plugins` 本来就有它（本机
+ * `FM-ADOBE-FONT`：`enabled:true, running:true, version:"0.4.0"`），以前投影把它丢了，
+ * 于是 Agent 只能看到 `enabled:true` 就说「插件在跑」—— 而 enabled 与进程是否真的活着
+ * 是两件事（进程崩了 enabled 还是 true），`install_plugin` 的文件占用问题也只由 running 解释。
  */
 export function projectPlugin(raw) {
   const p = raw && typeof raw === "object" ? raw : {};
@@ -758,6 +830,7 @@ export function projectPlugin(raw) {
     name: typeof p.name === "string" ? p.name : "",
     version: typeof p.version === "string" ? p.version : "",
     enabled: p.enabled === true,
+    running: p.running === true,
     bundled: p.bundled === true,
     interpreter: typeof p.interpreter === "string" ? p.interpreter : "",
     error: p.error === undefined ? null : p.error,
@@ -807,6 +880,140 @@ export function collectFamilies(faces, into = []) {
     }
   }
   return into;
+}
+
+/**
+ * 拉完**一个**服务端分类（`free_commercial` / `free_personal` / `paid` / `unknown`）的全部字面。
+ *
+ * 页大小用服务端封顶值（2000），并留 20 页的安全上限：大分类实测 5391 面（unknown），
+ * 3 页就拉完了；撞到上限时返回 `truncated:true`，绝不装作拉全了。
+ *
+ * 为什么要抽成函数：`fonts_by_license` 与 `list_fonts{license:"free"}`（聚合别名）都要
+ * 「逐类拉全量」，两处逻辑必须完全一致，否则同一句问话会得到两个不同的答案。
+ *
+ * @param {string} licenseClass 服务端分类真值
+ * @returns {Promise<{faces: object[], total: number, pages: number, truncated: boolean}>}
+ */
+async function scanLicenseClass(licenseClass, extras = []) {
+  const faces = [];
+  let total = 0;
+  let pages = 0;
+  let truncated = false;
+  let offset = 0;
+  for (;;) {
+    const q = new URLSearchParams({
+      license: licenseClass,
+      limit: String(SERVER_PAGE_MAX),
+      offset: String(offset),
+    });
+    // 额外的服务端过滤（q / family）：别名聚合时也要带上，否则
+    // `list_fonts{license:"free", query:"noto"}` 会静默丢掉 query
+    for (const [key, value] of extras) q.set(key, value);
+    const data = await call("GET", `/fonts?${q}`);
+    const page = Array.isArray(data.faces) ? data.faces : [];
+    if (typeof data.total === "number") total = data.total;
+    for (const f of page) faces.push(f);
+    pages += 1;
+    offset += page.length;
+    if (page.length === 0 || offset >= total) break;
+    if (pages >= LICENSE_MAX_PAGES) {
+      truncated = true;
+      break;
+    }
+  }
+  return { faces, total, pages, truncated };
+}
+
+/**
+ * 「全库 / 四个分类」各自的 total —— 每次只取 `limit=1`（只要 total，不搬字面）。
+ *
+ * 用途是 `fonts_by_license` 的 `coverage`：全库 6895 面里，四个分类合计只覆盖
+ * 6570 面，**另有 325 面的 `copyrightClass` 是空**，任何 `license` 都查不到。
+ * 不把这个缺口说出来，Agent 会照着「paid 38 面」这类数字去推断全库，结论是错的。
+ *
+ * 成本：5 个轻量请求（limit=1 的响应只有一个字面 + total），比拉全库便宜两个数量级。
+ *
+ * @returns {Promise<{faces: number, classified: number, unclassified: number, byClass: Record<string, number>}>}
+ */
+async function licenseTotals() {
+  const readTotal = async (license) => {
+    const q = new URLSearchParams({ limit: "1", offset: "0" });
+    if (license) q.set("license", license);
+    const data = await call("GET", `/fonts?${q}`);
+    return typeof data.total === "number" ? data.total : 0;
+  };
+  const faces = await readTotal("");
+  const byClass = {};
+  for (const cls of LICENSE_CLASSES) byClass[cls] = await readTotal(cls);
+  const classified = LICENSE_CLASSES.reduce((sum, cls) => sum + byClass[cls], 0);
+  return { faces, classified, unclassified: Math.max(0, faces - classified), byClass };
+}
+
+/**
+ * `list_fonts{license:"free"}`：把聚合别名展开成两类，各翻页拉完后在进程内切片。
+ *
+ * 为什么在进程内拼一次：服务端没有「跨分类」的查询，`license=free` 只会回
+ * `total:0`（1.4.0 的静默失败就是这么来的）。而两类实测一共 1141 面
+ * （free_commercial 957 + free_personal 184），单个响应体量完全可控，
+ * 所以「拉完再切」比「让 Agent 自己去翻两次再人工合并」可靠得多。
+ *
+ * `total` / `hasMore` / `nextOffset` 与普通分页**同一口径**（total 是两类之和），
+ * 这样 Agent 原来那套翻页逻辑不用改。
+ *
+ * @param {string} license `parseLicense()` 返回的别名值（`free`）
+ * @param {{limit: number, offset: number, full: boolean, extras?: Array<[string, string]>}} opts
+ *   分页与视图选项；`extras` 是要透传给服务端的额外过滤（`q` / `family`）
+ * @returns {Promise<object>} 与 list_fonts 同形状的返回体（多 classes/breakdown/merged）
+ */
+async function listFontsByAlias(license, { limit, offset, full, extras = [] }) {
+  const classes = licenseClasses(license);
+  const faces = [];
+  const breakdown = {};
+  let total = 0;
+  let pages = 0;
+  let truncated = false;
+  for (const cls of classes) {
+    const scan = await scanLicenseClass(cls, extras);
+    for (const f of scan.faces) faces.push(f);
+    total += scan.total;
+    breakdown[cls] = scan.total;
+    pages += scan.pages;
+    truncated = truncated || scan.truncated;
+  }
+  const page = faces.slice(offset, offset + limit);
+  const detail = classes.map((cls) => `${cls} ${breakdown[cls]}`).join(" + ");
+  const out = {
+    total,
+    offset,
+    limit,
+    license,
+    classes,
+    breakdown,
+    merged: true,
+    scannedFaces: faces.length,
+    pages,
+    truncated,
+    faces: full ? page : page.map(projectFace),
+    slim: !full,
+    note:
+      `license:"${license}" 是聚合别名：已把 ${classes.join(" + ")} 两类全部拉下来` +
+      `（合计 ${total} 个面 = ${detail}），再按 offset/limit 切片返回 ` +
+      `${page.length} 条。要单看某一类请用 license:"${classes[0]}" 或 "${classes[1]}"。` +
+      (truncated
+        ? `⚠ 有分类撞到 ${LICENSE_MAX_PAGES} 页的安全上限（已拉 ${faces.length}/${total} 面），` +
+          "结果不完整，请把 license 精确到某一类重查。"
+        : "") +
+      (full
+        ? "字面字段原样返回（含 copyright/localizedNames/panose 等，单条约 1.7KB）。"
+        : "已瘦身：每个字面只给 id/family/style/weight/italic/active/path/postscriptName/" +
+          "deactivatable/source。要全部原始字段传 full:true。"),
+  };
+  if (full) out.full = true;
+  if (total > offset + page.length) {
+    out.hasMore = true;
+    out.nextOffset = offset + page.length;
+  }
+  return out;
 }
 
 /**
@@ -910,6 +1117,365 @@ export function checkPluginDir(rawDir, { statDir = (p) => fs.statSync(p) } = {})
     return { ok: false, reason: "父目录不是一个真实目录" };
   }
   return { ok: true, dir };
+}
+
+// ────────────────────── 插件安装的「运行中」自动修复 ──────────────────────
+//
+// 2026-11-30 同事实测（140 条报告里最贵的一条）：
+//   `install_plugin` 装一个**正在运行**的插件时服务端回
+//   `HTTP 400：写 E:\…\plugins\FM-ADOBE-FONT__helloooooseff\adobe-font.exe 失败：
+//    另一个程序正在使用此文件，进程无法访问。 (os error 32)`
+//   而在这个报错之前，**plugin.json 已经被覆盖成新版本了** —— 也就是磁盘上留着
+//   「manifest 是 0.4.1、二进制还是 0.4.0」的半更新，`list_plugins` 还报 `error:null`。
+//   用户看到的只有一句 os error 32，既不知道该关掉插件，也不知道自己已经坏了。
+//
+// 所以这里补一套「检测 → 自动停用 → 轮询 → 重试一次 → 恢复」。
+// 三条原则：
+//   ① **只重试一次**：再失败就是别的原因（权限、杀软、路径），重试也没用；
+//   ② **不盲等固定时长**：停用是异步的（服务端要等子进程退出），必须轮询
+//      `running === false` 再动手，等 1 秒就覆盖 exe 等于再撞一次同样的墙；
+//   ③ 任何一步失败都要把「半更新」风险说出来，并给可执行的下一步。
+
+/** 「文件被占用」类错误的特征（Windows `os error 32`、中英文系统文案、EBUSY/EPERM）。 */
+const FILE_LOCK_SIGNS = [
+  /os error 32/i,
+  /另一个程序正在使用/,
+  /being used by another process/i,
+  /\bEBUSY\b/,
+  /\bEPERM\b/,
+];
+
+/**
+ * 这条错误是不是「文件被进程占用」？
+ * @param {unknown} message 错误文案
+ * @returns {boolean} true = 值得走「停用后重试」的自动修复
+ */
+export function isFileLockError(message) {
+  const text = typeof message === "string" ? message : String(message ?? "");
+  if (text === "") return false;
+  return FILE_LOCK_SIGNS.some((re) => re.test(text));
+}
+
+/**
+ * 从服务端错误文案里取出**目标插件目录**（形如 `…\plugins\<一层目录>`）。
+ *
+ * 报错原文里给的是被占用文件的完整路径（`…\plugins\FM-A\adobe-font.exe`），
+ * 而 `GET /plugins` 的 `dir` 是插件目录本身（`…\plugins\FM-A`）—— 所以只取
+ * `plugins` 后面的一层，才能跟 `dir` 对上。
+ *
+ * 取不到时返回 `""`（调用方就不做自动修复，直接给可执行错误文案）。
+ *
+ * @param {unknown} message 服务端错误文案
+ * @returns {string} 插件目录，或空字符串
+ */
+export function extractPluginDir(message) {
+  const text = typeof message === "string" ? message : String(message ?? "");
+  if (text === "") return "";
+  // 前缀从盘符开始（避免把「写」之类的中文算进路径），止于 plugins 后的一层目录名
+  const m = /([A-Za-z]:[\\/][^\r\n"'`：:；;，,。]*?[\\/]plugins[\\/][^\\/\r\n"'`：:；;，,。]+)/i.exec(
+    text
+  );
+  return m ? m[1].trim() : "";
+}
+
+/**
+ * 路径比较用归一化：Windows 路径大小写不敏感，尾部斜杠也常有出入。
+ * @param {unknown} value 路径
+ * @returns {string} 归一化后的字符串（空路径返回 ""）
+ */
+function normalizeWinPath(value) {
+  return String(value ?? "")
+    .trim()
+    .replace(/[\\/]+$/, "")
+    .replace(/\\/g, "/")
+    .toLowerCase();
+}
+
+/**
+ * 在 `GET /plugins` 的结果里找出「这一次装的」插件：先按 `id`，再按 `dir`。
+ *
+ * 为什么两个都要：安装响应里只有 `{ok,id,name,version,restarted}`（见
+ * `api.rs::install_plugin_api`），所以按 id 就够；而错误文案里只有路径，只能按 dir。
+ *
+ * @param {unknown} list `GET /plugins` 的 `plugins` 数组
+ * @param {{id?: unknown, dir?: unknown}} hints 已知线索
+ * @returns {object|null} 命中的原始插件对象
+ */
+export function findPluginInList(list, hints = {}) {
+  const all = Array.isArray(list) ? list : [];
+  const id = typeof hints.id === "string" ? hints.id.trim() : "";
+  if (id !== "") {
+    const byId = all.find((p) => p && String(p.id ?? "") === id);
+    if (byId) return byId;
+  }
+  const wantDir = normalizeWinPath(hints.dir);
+  if (wantDir !== "") {
+    const byDir = all.find((p) => p && normalizeWinPath(p.dir) === wantDir);
+    if (byDir) return byDir;
+  }
+  return null;
+}
+
+/** 停用后的轮询参数：最多 10 次、每次 300 ms（总上限约 3 秒）。 */
+const PLUGIN_POLL_MAX = 10;
+const PLUGIN_POLL_INTERVAL_MS = 300;
+
+/**
+ * 等一会儿（轮询用）。抽成函数是为了让单测能靠「第一次就停好了」跳过等待。
+ * @param {number} ms 毫秒
+ * @returns {Promise<void>} 到时 resolve
+ */
+function sleep(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+/**
+ * 轮询到插件**真的**不再运行（`running === false`）或已不在列表里。
+ *
+ * 三种结果必须分得清（写进文案的是不同的话）：
+ *   · `stopped` —— 插件还在列表里，且服务端**明确**报了 `running === false`，可以覆盖文件了；
+ *   · `gone`    —— 插件从列表里消失了（目录被删 / 重扫还没回来），也算文件不再被占用；
+ *   · `timeout` —— 轮询了 `PLUGIN_POLL_MAX` 次还没拿到「已退出」的答复，这时候**不能**去覆盖，
+ *                  否则又是同一次 os error 32，而且会把半更新搞得更乱。
+ *
+ * **判定必须是严格的 `=== false`**（这条闸门的意义全在这里）：
+ *   1.5.0 初版写成 `running !== true`，于是「服务端压根没返回 `running` 字段」也被当成了
+ *   「已停」—— QA 用假 API 实测：`GET /plugins` 不报 `running` 时**第 1 次轮询就判 stopped**、
+ *   66ms 内立刻重试安装，而那正是进程可能还活着、覆盖 exe 又要撞 os error 32 的场景。
+ *   现在缺失 / `null` / 非布尔一律当作**未确认**，继续轮询直到 timeout，并把
+ *   `lastRunning` 带回去让文案能区分「没退干净」与「无法确认」。
+ *
+ * @param {string} id 插件 id
+ * @param {string} dir 插件目录（id 变了 / 为空时用于兜底匹配）
+ * @returns {Promise<{state: "stopped"|"gone"|"timeout", polls: number, plugin: object|null,
+ *   lastRunning?: unknown}>} 最后一次观察到的原始 `running` 值（timeout 时用来分辨文案）
+ */
+async function pollPluginSettled(id, dir) {
+  let polls = 0;
+  let last = null;
+  let lastRunning;
+  while (polls < PLUGIN_POLL_MAX) {
+    polls += 1;
+    const data = await call("GET", "/plugins");
+    const all = Array.isArray(data?.plugins) ? data.plugins : [];
+    const target = findPluginInList(all, { id, dir });
+    last = target;
+    if (!target) return { state: "gone", polls, plugin: null, lastRunning };
+    lastRunning = target.running;
+    if (lastRunning === false) return { state: "stopped", polls, plugin: target, lastRunning };
+    // running === true → 进程还活着，继续等；
+    // running 缺失 / null / 字符串 → 服务端没给出可判定的值，同样不能动手，继续等。
+    if (polls < PLUGIN_POLL_MAX) await sleep(PLUGIN_POLL_INTERVAL_MS);
+  }
+  return { state: "timeout", polls, plugin: last, lastRunning };
+}
+
+/**
+ * 把「为了重装而停用」的插件恢复成启用。
+ *
+ * 失败**不吞**：插件文件其实已经装好了，所以这里换成一句更有用的错误
+ * （「装好了，但没重新启用，下一步 set_plugin_enabled」）再抛出 —— 静默返回
+ * `restarted:false` 会让用户以为插件在跑，实际它在歇着。
+ *
+ * @param {string} id 插件 id
+ * @param {boolean} wasEnabled 原来是不是启用的
+ * @returns {Promise<{restarted: boolean, note: string}>} 恢复结果
+ */
+async function reEnableIfNeeded(id, wasEnabled) {
+  if (!wasEnabled) return { restarted: false, note: "" };
+  try {
+    await call("POST", `/plugins/${encodeURIComponent(id)}/enable`, { enabled: true });
+  } catch (e) {
+    const why = (e && e.message) || String(e);
+    throw new Error(
+      `插件「${id}」的文件已经装好了，但把它重新启用失败：${why}；` +
+        `下一步：set_plugin_enabled{id:"${id}",enabled:true} 手动启用即可（不用再装一次）`
+    );
+  }
+  return {
+    restarted: true,
+    note: "插件原本是启用的，装完已重新启用（set_plugin_enabled{enabled:true}）。",
+  };
+}
+
+/**
+ * 装完之后的**真实状态复核**（B7）。
+ *
+ * 1.4.0 的做法是「响应里没有 `enabled` 就当 false」，而服务端 install 响应
+ * 只有 `{ok,id,name,version,restarted}` —— 于是每次装完都劝用户「插件未启用」，
+ * 哪怕它其实正开着（更糟的是：装的是正在运行的插件时，服务端会
+ * `restart_if_running`，装完它是启用的）。所以这里再 `GET /plugins` 一次，
+ * 拿真实的 `enabled / running / version` 说话，返回体标 `verified:true`。
+ *
+ * 复核到的 `version` 与安装响应不一致时加 `warning`：那正是「旧的二进制还在跑」
+ * 或「新文件没写进去」的症状，也就是半更新。
+ *
+ * @param {object} data `POST /plugins/install` 的响应
+ * @param {Record<string, unknown>} extra 附加到返回体的字段（如 retried）
+ * @returns {Promise<object>} 复核后的返回体
+ */
+async function verifyInstalledPlugin(data, extra = {}) {
+  const out = { ...(data && typeof data === "object" ? data : {}), ...extra };
+  const listed = await call("GET", "/plugins");
+  const all = Array.isArray(listed?.plugins) ? listed.plugins : [];
+  const target = findPluginInList(all, data);
+  if (!target) {
+    out.verified = false;
+    out.hint =
+      "安装请求返回成功，但在 list_plugins 的结果里没找到这个插件 —— 用 list_plugins 确认它" +
+      "是否真的出现在列表里（插件可能要等一次重扫）；装的是正在运行的插件时，" +
+      "running 为 true 才说明它真的起来了。";
+    return out;
+  }
+  out.verified = true;
+  if (typeof target.id === "string" && target.id.trim() !== "") out.id = target.id;
+  out.enabled = target.enabled === true;
+  // 「服务端没报 running」≠「进程没在跑」：缺失 / null 一律如实报 null（`runningKnown:false`），
+  // 不替服务端下结论 —— 否则 hint 会断言一个我们并不知道的事实。
+  out.runningKnown = typeof target.running === "boolean";
+  out.running = out.runningKnown ? target.running : null;
+  if (typeof target.version === "string" && target.version.trim() !== "") {
+    out.version = target.version;
+  }
+  const sent = typeof data?.version === "string" ? data.version.trim() : "";
+  if (sent !== "" && typeof out.version === "string" && sent !== out.version) {
+    out.warning =
+      `安装响应说版本是 ${sent}，但 list_plugins 复核到 ${out.version} —— ` +
+      "多半是旧的二进制还在跑（running=" +
+      `${out.running}）或新文件没写进去。下一步：` +
+      "set_plugin_enabled{id,enabled:false} 再置 true 让它重启，仍不一致就核对插件目录里的文件，" +
+      "必要时从备份还原（这种情况重装一次通常也解决不了）。";
+  }
+  if (!out.enabled) {
+    out.hint =
+      "安装完成，但复核到插件当前**未启用**（enabled:false）。要现在启用请调 " +
+      `set_plugin_enabled{id:"${out.id || "<插件 id>"}",enabled:true}。`;
+  } else if (!out.runningKnown) {
+    out.hint =
+      "插件已启用（enabled:true），但服务端这次**没返回 running 字段**，无法确认进程状态 —— " +
+      "去插件中心看它的运行状态，或稍后再 list_plugins 看一次；别再重复安装，" +
+      "进程状态不明时覆盖文件可能又是 os error 32。";
+  } else if (out.running === false) {
+    out.hint =
+      "插件已启用（enabled:true），但进程当前没在跑（running:false）。" +
+      "服务端「再启用一次」不会把它拉起来 —— 要重启请先 set_plugin_enabled{enabled:false} 再置 true。";
+  }
+  return out;
+}
+
+/**
+ * 安装撞上「文件被占用」时的自动修复：停用 → 轮询 → 重试一次 → 恢复启用。
+ *
+ * 失败文案必须同时说清三件事（缺一条用户就只能猜）：
+ *   ① 插件当时**正在运行**（这才是 os error 32 的原因）；
+ *   ② 下一步：`set_plugin_enabled{id,enabled:false}` 后重装；
+ *   ③ ⚠ 上一次安装**可能已经把 plugin.json 覆盖成新版本、而可执行文件仍是旧的**，
+ *      要用 list_plugins 核对 version，必要时从备份还原。
+ *
+ * @param {string} zip 已经过 parseZipPath 校验的 zip 绝对路径
+ * @param {string} firstMessage 第一次安装失败的原始文案
+ * @returns {Promise<object>} 重试成功后的返回体
+ */
+async function installAfterStopRetry(zip, firstMessage) {
+  const halfUpdated =
+    "⚠ 上一次安装**可能已经把 plugin.json 覆盖成新版本、而可执行文件仍是旧的**（半更新），" +
+    "请用 list_plugins 核对 version，必要时从备份还原后再装。";
+  const nextStep = (id) =>
+    `下一步：set_plugin_enabled{id:"${id}",enabled:false}（或关掉插件中心里那个开关）等进程退出，` +
+    "再重装一次。";
+  const dir = extractPluginDir(firstMessage);
+  if (dir === "") {
+    // 取不到目录就**不做**自动修复：不知道要停哪个插件，乱停一个比报错糟得多
+    throw new Error(
+      `安装失败：${firstMessage}\n` +
+        "这个报错**多半是插件正在运行**、二进制被占用（Windows 上进程活着就不能覆盖 exe）。" +
+        nextStep("<插件 id>") +
+        halfUpdated
+    );
+  }
+
+  const listed = await call("GET", "/plugins");
+  const all = Array.isArray(listed?.plugins) ? listed.plugins : [];
+  const target = findPluginInList(all, { dir });
+  if (!target) {
+    throw new Error(
+      `安装失败：${firstMessage}\n` +
+        `从报错里取到插件目录「${dir}」，但它没出现在 list_plugins 的结果里，` +
+        "所以没法自动停用（不知道要停哪个插件，乱停一个比报错更糟）。" +
+        nextStep("<插件 id>") +
+        halfUpdated
+    );
+  }
+
+  const id = typeof target.id === "string" ? target.id : "";
+  const wasEnabled = target.enabled === true;
+  let stopped = false;
+  if (wasEnabled) {
+    await call("POST", `/plugins/${encodeURIComponent(id)}/enable`, { enabled: false });
+    stopped = true;
+    const settle = await pollPluginSettled(id, dir);
+    if (settle.state === "timeout") {
+      // 没退干净（或压根无法确认）就**不要**再覆盖一次：同一堵墙撞两次只会把半更新搞得更乱。
+      // 两种超时要分开说 —— 「进程还在」和「服务端没给 running」是完全不同的下一步。
+      const waited =
+        `已自动停用插件「${id}」，并轮询了 ${settle.polls} 次（每次 ${PLUGIN_POLL_INTERVAL_MS} ms）` +
+        "等它的进程退出，但";
+      const why =
+        settle.lastRunning === true
+          ? // 这一个前导空格是必须的：`waited` 以「但」结尾，不隔开就成了「但running」
+            " running 仍是 true（进程没退干净），**没有**再重试安装 —— " +
+            "此时再覆盖一次只会把半更新弄得更乱。"
+          : // 这一支以中文开头，不需要空格（放 `waited` 里会变成「但 服务端」）
+            "服务端始终没返回 running（无法确认进程是否已退出），**没有**再重试安装 —— " +
+            "在无法确认的情况下覆盖 exe，很可能又是一次 os error 32 和新的半更新。";
+      throw new Error(
+        `安装失败：${firstMessage}\n` +
+          waited +
+          why +
+          `它现在处于停用状态（enabled:false），要恢复请 set_plugin_enabled{id:"${id}",enabled:true}。\n` +
+          nextStep(id) +
+          halfUpdated
+      );
+    }
+  }
+
+  // 只重试一次：再失败就是别的原因（权限 / 杀软 / 路径 / 包本身坏了）
+  let data;
+  try {
+    data = await call("POST", "/plugins/install", { path: zip });
+  } catch (e2) {
+    const second = (e2 && e2.message) || String(e2);
+    // 这里**不**去恢复启用：插件现在文件是半更新的，重新启用一个「manifest 新、二进制旧」
+    // 的插件只会更难查。文案里说清它当前是停用状态，并给恢复开关的名字。
+    throw new Error(
+      `安装失败（已为它${stopped ? "自动停用" : "检查"}过并重试了一次，仍然不行）：${second}\n` +
+        "① 插件当时正在运行" +
+        (stopped ? "，已自动停用" : "（但没能确认 running，可能是别的进程占着文件）") +
+        "；\n" +
+        `② ${nextStep(id)}` +
+        (stopped
+          ? `它现在处于停用状态（enabled:false），重装成功后记得 set_plugin_enabled{id:"${id}",enabled:true} 恢复。`
+          : "") +
+        "\n" +
+        halfUpdated
+    );
+  }
+
+  const restored = await reEnableIfNeeded(id, wasEnabled);
+  const out = await verifyInstalledPlugin(data, {
+    retried: true,
+    stoppedForInstall: stopped,
+    restarted: restored.restarted,
+  });
+  out.note =
+    "上一次安装因为插件正在运行、二进制被占用而失败，已按「停用 → 等进程退出（轮询 running）→ " +
+    "重试一次 → 恢复启用」处理。" +
+    (stopped ? `插件「${id}」曾被临时停用。` : "") +
+    (restored.note ? restored.note : "") +
+    "仍建议用 list_plugins 核对 version 是否已是新版本。";
+  return out;
 }
 
 // ───────────────────────────── HTTP ─────────────────────────────
@@ -1042,7 +1608,11 @@ const TOOLS = [
         license: {
           type: "string",
           enum: LICENSES,
-          description: "版权分类：free / paid / timelimited / unknown",
+          description:
+            "版权分类。free = free_commercial + free_personal 的聚合别名（最常用，" +
+            "实测 957+184=1141 个面）；也可精确到 free_commercial / free_personal / paid / unknown。" +
+            "注意：服务端没有 timelimited 这个分类（传了会报错），" +
+            "另有约 325 个面 copyrightClass 为空、任何分类都查不到",
         },
         limit: {
           type: "integer",
@@ -1151,7 +1721,7 @@ const TOOLS = [
   {
     name: "apply_snapshot",
     description:
-      "把某个快照应用到当前字体库。⚠ 破坏性：它按「快照即全集」执行 —— **快照之外、当前已启用的库内字体会被全部停用**（实测一份单字族快照能把约 960 个字面一次停掉），系统字体不动。所以：① 想「还原到某个状态」请用全量快照（take_snapshot 不传 families）；② 应用前先 take_snapshot 建一份当前状态的全量快照当退路。返回 report.deactivated > 0 时会有 warning + 恢复指引。已知限制：同名重复副本会多启用一份，详见 README。",
+      "把某个快照应用到当前字体库。⚠ 破坏性：它按「快照即全集」执行 —— **快照之外、当前已启用的库内字体会被全部停用**（实测一份单字族快照能把约 960 个字面一次停掉），系统字体不动。所以：① 想「还原到某个状态」请用全量快照（take_snapshot 不传 families）；② 应用前先 take_snapshot 建一份当前状态的全量快照当退路。⚠ 耗时：大批量（数百字面）实测可达数分钟（停用 730 个字面用了 250 秒），客户端工具超时不要立刻重试 —— 先用 list_snapshots / list_fonts 看当前状态，很可能它已经在跑或已经做完了。返回 report.deactivated > 0 时会有 warning + 恢复指引。已知限制：同名重复副本会多启用一份，详见 README。",
     inputSchema: {
       type: "object",
       properties: { name: { type: "string" } },
@@ -1188,7 +1758,12 @@ const TOOLS = [
   {
     name: "fonts_by_license",
     description:
-      "按版权分类列出字族，例如 expired/paid 筛查；常与 deactivate_fonts 组合做批量治理。自动翻页拉全量（结果里 truncated 表示是否因安全上限提前停止）。",
+      "按版权分类列出字族，例如免费商用筛查、paid 筛查；常与 deactivate_fonts 组合做批量治理。" +
+      "取值：free（= free_commercial + free_personal 的聚合别名，两类各扫一遍、families 取并集、" +
+      "totalFaces 相加、并给 breakdown）/ free_commercial / free_personal / paid / unknown；" +
+      "服务端没有 timelimited 这个分类（传了直接报错）。自动翻页拉全量（结果里 truncated 表示是否因安全上限提前停止）。" +
+      "返回体另带 coverage{faces,classified,unclassified}：四个分类只覆盖全库的一部分，" +
+      "剩下的字面 copyrightClass 为空、任何分类都查不到 —— 报「未分类」数字时别把它算进任何一类。",
     inputSchema: {
       type: "object",
       properties: {
@@ -1205,7 +1780,7 @@ const TOOLS = [
   {
     name: "list_plugins",
     description:
-      "列出已安装的插件及启停 / 报错状态。默认返回瘦身版（id/name/version/enabled/bundled/interpreter/error/dir/menus，menus 按挂点分组只留短标签），避免插件描述把会话撑爆；需要 hooks、权限、完整描述时传 full:true。要停用/启用插件前先用它确认准确 id。",
+      "列出已安装的插件及启停 / 报错状态。默认返回瘦身版（id/name/version/enabled/running/bundled/interpreter/error/dir/menus，menus 按挂点分组只留短标签），避免插件描述把会话撑爆；需要 hooks、权限、完整描述时传 full:true。enabled = 开关状态，running = 进程是否真的活着（两个是两件事：进程崩了 enabled 仍是 true）。要停用/启用插件前先用它确认准确 id。",
     inputSchema: {
       type: "object",
       properties: {
@@ -1257,7 +1832,11 @@ const TOOLS = [
   {
     name: "install_plugin",
     description:
-      "从本地 zip 包安装或更新插件（写入插件目录，插件正在运行的话会自动重启）。只接受 .zip 绝对路径。装完默认**未启用**，返回体里的 hint 会说怎么开。",
+      "从本地 zip 包安装或更新插件（写入插件目录，插件正在运行的话会自动重启）。只接受 .zip 绝对路径。" +
+      "如果插件**正在运行**导致二进制被占用（Windows 的 os error 32 /「另一个程序正在使用此文件」），" +
+      "会自动「停用 → 等进程退出 → 重试一次 → 恢复启用」，返回体带 retried/stoppedForInstall/restarted；" +
+      "自动修复也失败时会明确提示「plugin.json 可能已被覆盖成新版本、可执行文件仍是旧的」，并给出下一步。" +
+      "装完会再查一次真实状态（verified:true + enabled/running/version）；插件默认**未启用**，返回体里的 hint 会说怎么开。",
     inputSchema: {
       type: "object",
       properties: {
@@ -1287,16 +1866,27 @@ async function runTool(name, args = {}) {
       const limit = parseLimit(args.limit);
       const offset = parseOffset(args.offset);
       const full = parseBool(args.full, "full", false);
-      const q = new URLSearchParams();
+      const hasLicense =
+        args.license !== undefined &&
+        args.license !== null &&
+        String(args.license).trim() !== "";
+      const license = hasLicense ? parseLicense(args.license) : "";
+      // 额外的服务端过滤先攒起来：别名聚合要把它一起透传（否则 query 会被静默丢掉）
+      const extras = [];
       if (args.query !== undefined && args.query !== null && String(args.query).trim()) {
-        q.set("q", String(args.query).trim());
+        extras.push(["q", String(args.query).trim()]);
       }
       if (args.family !== undefined && args.family !== null && String(args.family).trim()) {
-        q.set("family", String(args.family).trim());
+        extras.push(["family", String(args.family).trim()]);
       }
-      if (args.license !== undefined && args.license !== null && String(args.license).trim()) {
-        q.set("license", parseLicense(args.license));
+      // `free` 是聚合别名（服务端没有这个分类，直接透传只会拿到 total:0）。
+      // 两类各翻页拉完再在进程内按 offset/limit 切片 —— 实测 1141 面，可接受。
+      if (license !== "" && licenseClasses(license).length > 1) {
+        return await listFontsByAlias(license, { limit, offset, full, extras });
       }
+      const q = new URLSearchParams();
+      for (const [key, value] of extras) q.set(key, value);
+      if (license !== "") q.set("license", license);
       q.set("limit", String(limit));
       q.set("offset", String(offset));
       const data = await call("GET", `/fonts?${q}`);
@@ -1433,7 +2023,9 @@ async function runTool(name, args = {}) {
           "要看全部快照用 list_snapshots，要看 entries 明细用 list_snapshots{full:true}。" +
           (clean.length === 0
             ? ""
-            : "注意这份是「局部快照」：应用它会把快照之外的库内字体停用。"),
+            : "注意这份是「局部快照」：应用它会把快照之外的库内字体停用。" +
+              "另外局部快照收录的是这些字族的**全部**字面 —— 包括当前未启用的那些，" +
+              "应用时会一并启用（实测 718 个已启用字族 → 1706 条，而当时活跃字面只有 966）。"),
       };
     }
     case "apply_snapshot": {
@@ -1488,43 +2080,60 @@ async function runTool(name, args = {}) {
     }
     case "fonts_by_license": {
       const license = parseLicense(args.license);
+      // 别名（free）→ 展开成两类各扫一遍；真值 → 就扫它自己。
+      const classes = licenseClasses(license);
       const families = [];
-      let faces = 0;
-      let offset = 0;
-      let total = 0;
+      let scannedFaces = 0;
+      let totalFaces = 0;
       let pages = 0;
       let truncated = false;
-      for (;;) {
-        const q = new URLSearchParams({
-          license,
-          limit: String(SERVER_PAGE_MAX),
-          offset: String(offset),
-        });
-        const data = await call("GET", `/fonts?${q}`);
-        const page = Array.isArray(data.faces) ? data.faces : [];
-        total = typeof data.total === "number" ? data.total : total;
-        faces += page.length;
-        collectFamilies(page, families);
-        pages += 1;
-        offset += page.length;
-        if (page.length === 0 || offset >= total) break;
-        if (pages >= LICENSE_MAX_PAGES) {
-          truncated = true;
-          break;
-        }
+      const breakdown = {};
+      for (const cls of classes) {
+        const scan = await scanLicenseClass(cls);
+        collectFamilies(scan.faces, families);
+        scannedFaces += scan.faces.length;
+        totalFaces += scan.total;
+        pages += scan.pages;
+        truncated = truncated || scan.truncated;
+        if (classes.length > 1) breakdown[cls] = scan.total;
       }
+      // coverage：四个分类合起来只覆盖全库的一部分，剩下的 copyrightClass 为空 ——
+      // 不报这个缺口，Agent 会把「paid 38 面」当成「全库就这些」。
+      const totals = await licenseTotals();
       const out = {
         license,
-        totalFaces: total,
-        scannedFaces: faces,
+        classes,
+        totalFaces,
+        scannedFaces,
         totalFamilies: families.length,
         families,
         pages,
         truncated,
+        coverage: {
+          faces: totals.faces,
+          classified: totals.classified,
+          unclassified: totals.unclassified,
+        },
       };
+      if (classes.length > 1) out.breakdown = breakdown;
+      const notes = [];
       if (truncated) {
-        out.note = `只拉了 ${pages} 页（${faces}/${total} 个字面）就停了；用 list_fonts{license,offset} 继续`;
+        notes.push(
+          `只拉了 ${pages} 页（${scannedFaces}/${totalFaces} 个字面）就停了；用 list_fonts{license,offset} 继续`
+        );
       }
+      if (classes.length > 1) {
+        notes.push(
+          `license:"${license}" 是聚合别名 = ${classes
+            .map((cls) => `${cls}（${breakdown[cls]}）`)
+            .join(" + ")}，families 取并集、totalFaces 相加；要单看一类请用 license:"${classes[0]}" 或 "${classes[1]}"`
+        );
+      }
+      notes.push(
+        `另有 ${totals.unclassified} 个字面未分类（copyrightClass 为空），任何分类都查不到 —— ` +
+          "用 list_fonts{query} 或全库清点（coverage.classified + coverage.unclassified = coverage.faces）"
+      );
+      out.note = notes.join("；");
       return out;
     }
     case "api_health":
@@ -1554,8 +2163,9 @@ async function runTool(name, args = {}) {
         full: false,
         plugins: hit.map(projectPlugin),
         note:
-          "已瘦身：只给 id/name/version/enabled/bundled/interpreter/error/dir/menus" +
-          "（menus 按挂点分组，只留短标签）。要看 description/hooks/permissions 等原始字段传 full:true；" +
+          "已瘦身：只给 id/name/version/enabled/running/bundled/interpreter/error/dir/menus" +
+          "（menus 按挂点分组，只留短标签）。enabled = 开关，running = 进程是否真的活着 —— " +
+          "两个是两件事（进程崩了 enabled 仍可能是 true）。要看 description/hooks/permissions 等原始字段传 full:true；" +
           "error 非 null = 插件报错，配 list_runtimes 看是否缺运行时。" +
           (filteredBy ? `已按「${filteredBy}」过滤，total 是过滤前总数。` : ""),
       };
@@ -1695,19 +2305,21 @@ async function runTool(name, args = {}) {
     }
     case "install_plugin": {
       // 路径校验全在 MCP 层做完再发请求：服务端也会校验，但三种错都回 HTTP 400，
-      // Agent 分不清该改什么。返回值原样透传（含 restarted —— 装的是在跑的插件时会自动重启）。
+      // Agent 分不清该改什么。
       const zip = parseZipPath(args.path);
-      const data = await call("POST", "/plugins/install", { path: zip });
-      // F7：装完默认是**未启用**的，但返回体里没这句话 —— Agent 装完就报「好了」，
-      // 用户回到 PS 里发现字体套不上。服务端若明确回了 enabled:true 就不劝了。
-      const enabled = data && typeof data.enabled === "boolean" ? data.enabled : false;
-      if (enabled) return data;
-      return {
-        ...data,
-        hint:
-          "安装完成，但插件默认**未启用**（enabled:false）。要现在启用请调 " +
-          "set_plugin_enabled{id:<插件 id>,enabled:true}；准确 id 用 list_plugins 查。",
-      };
+      let data;
+      try {
+        data = await call("POST", "/plugins/install", { path: zip });
+      } catch (e) {
+        const first = (e && e.message) || String(e);
+        // 只有「文件被占用」这一类才值得自动修复：先停用插件、等进程退出、再重试一次。
+        // 其它失败（包坏了 / 没权限）原样抛出，别拿停用当万能药。
+        if (!isFileLockError(first)) throw e;
+        return await installAfterStopRetry(zip, first);
+      }
+      // B7：装完 `GET /plugins` 复核真实 enabled/running/version —— 服务端 install 响应
+      // 只有 {ok,id,name,version,restarted}，靠它推不出「启用没启用」。
+      return await verifyInstalledPlugin(data);
     }
     case "list_runtimes": {
       // 运行时列表本身不大（两个条目约 0.6KB），直接透传，只补一个明确的 total。
