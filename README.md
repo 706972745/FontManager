@@ -151,7 +151,7 @@ and MCP when you want your tools to join in.
 - **The panel is downloaded on demand**: the installer no longer ships the workshop UI. **Settings → Plugins → "Download Plugin Center panel"** pulls the panel bundle from GitHub (verified by `sha256`); once installed, a puzzle icon appears in the title bar and opens a separate window that follows the app's theme and language, and closes when you click away.
 - **You can upload plugins from the panel**: a four-step dialog (connect GitHub → pick folders → review manifests → submit). You can pick **several plugin folders at once** and they share one commit and one pull request; the validation rules match the repository's CI line by line.
 - **Plugins that touch your font library warn you first**: anything requesting write / import permissions gets a red badge on its card and a full warning at the top of its detail view — it can delete fonts, add files to the library, modify font files or restructure library folders.
-- **The review policy is stated in the UI**: community plugins are listed after an automated AI rule check that **never modifies plugin contents** — the banner says so, permanently.
+- **The review policy is stated in the UI**: community plugins are listed after an automated rule check (manifest, file types, size, declared permissions, ownership) that **never modifies plugin contents** — it is a rules check, not a code audit. The banner says so, permanently.
 - **Faster to open**: fetching the index now has a 12 s timeout plus one retry, backed by a three-level cache (memory → local data folder → network).
 - **Title bar actions reordered and evenly spaced**: settings → QuickBar → import folder → rescan → plugin center, right to left, with a constant 36 px between icon centres.
 
@@ -640,8 +640,9 @@ Behaviour worth knowing:
   (activate / deactivate / delete / move fonts) or `import` (add font files to the library) gets an
   "edits library" badge on its card and a full warning at the top of its detail view.
   **Uploading is unaffected** — the warning only appears downstream, before you install
-- **Review policy**: community plugins are listed after an automated AI rule check that
-  **never modifies plugin contents**; only install plugins you trust
+- **Review policy**: community plugins are listed after an automated rule check (manifest,
+  file types, size, declared permissions, ownership) that **never modifies plugin contents** —
+  the code itself is not audited, so only install plugins you trust
 - **One naming rule for the whole registry**: a plugin is listed only if its id follows
   **`FM-XXX-XXX`** — uppercase `FM`, then two runs of letters or digits (e.g. `FM-ADOBE-FONT`).
   The registry is shared with our other apps, each owning its own prefix, so `FM-` is how
@@ -661,13 +662,14 @@ leaves the panel — no browser tab to fill in, no token to copy:
 |---|---|
 | **① Connect GitHub** | Sign in with a **device code**: the panel shows an 8-character code, opens `github.com/login/device`, you type the code once and approve. The token is stored on disk **encrypted with DPAPI** by the app itself — the panel never holds a long-lived one. Browsing, downloading and installing need **no** account |
 | **② Pick the source** | Choose one or more **plugin folders** (the native picker allows multi-select) or drop in a **`.zip` package**. The app unpacks it in memory, strips the single wrapper folder, skips `__MACOSX/` and `._*`, and rejects any path that escapes the bundle |
-| **③ Review the manifest** | If the folder or zip contains a `plugin.json` the form is pre-filled from it (a runtime manifest with only `summary` / `description` also works — those fill in brief and details). Otherwise fill it in yourself. Validation mirrors the repository CI exactly: **id must be `FM-XXX-XXX`** (uppercase `FM`, then two runs of letters or digits, ≤ 40 characters — any other name cannot be submitted), **name ≤ 25 characters**, semver version, entry script inside the bundle, extension allowlist, 10 MB per file / 20 MB per plugin, permission allowlist, `apiLevel` |
-| **④ Submit** | Uploads every file → creates a commit on a branch → opens a pull request **directly** (no fork: a stale fork is exactly what made takedowns fail with a 404). **All selected plugins share one commit and one PR**, with a four-stage progress display |
+| **③ Review the manifest** | If the folder or zip contains a `plugin.json` the form is pre-filled from it (a runtime manifest with only `summary` / `description` also works — those fill in brief and details). Otherwise fill it in yourself. Validation mirrors the repository CI exactly: **id must be `FM-XXX-XXX`** (uppercase `FM`, then two runs of letters or digits, ≤ 40 characters — any other name cannot be submitted), **name ≤ 25 characters**, semver version, entry file inside the bundle and ending in `.py` / `.js` / `.mjs` / `.cjs` / `.exe` (any other file type is accepted except shortcuts and installers), 10 MB per file / 20 MB per plugin, permission allowlist, `apiLevel` |
+| **④ Submit** | Uploads every file → creates a commit → opens a pull request **from your fork** (the fork is synced to upstream first; if it is behind, the panel stops and lets you press GitHub's own *Sync fork*, then continues by itself). Repository maintainers skip the PR and push straight to `main`. **All selected plugins share one commit and one PR**, with a four-stage progress display |
 
 **What happens when you press submit**: the rows turn into **"Submitted #N"** — they can no longer be edited
 and cannot be submitted twice — and the form clears so the next plugin can be prepared without closing the
-dialog. A note at the top spells out the next step: **uploading only opens a review request, a maintainer has
-to merge it.** Once merged, the index is regenerated (about a minute) and the plugin shows up in the center.
+dialog. A note at the top spells out the next step: **uploading only opens a review request — once the
+automated rule check passes it merges itself and the plugin goes live.** The index is then regenerated
+(about a minute) and the plugin shows up in the center.
 
 #### Taking your plugin down (no permissions, no waiting)
 
@@ -1184,7 +1186,7 @@ The copyright notice is kept in [LICENSE](LICENSE), as the GPL requires.
 - **面板按需下载**：安装包里不带工坊界面。**设置 → 插件 → 「下载插件中心面板」** 从 GitHub 拉面板包（`sha256` 校验），装好后**标题栏出现拼图图标**，点开是独立窗口，主题与语言跟随主程序，点别处自动收起。
 - **面板里能上传插件**：弹窗四步（连 GitHub → 选目录 → 核对清单 → 提交），**一次可选多个插件目录**，共用一次提交与一个 PR；校验规则与仓库 CI 逐条对齐。
 - **会动字体库的插件先给警示**：申请写字体 / 导入权限的插件，卡片带红标、详情顶部有整条警告——它能删字体、往库里加文件、改字体文件或调整库目录。
-- **审核口径写进界面**：社区插件由 AI 自动核对规则上架、**审核不改动插件内容**，面板顶部横幅常驻说明。
+- **审核口径写进界面**：社区插件由自动校验核对规则后上架、**校验不改动插件内容**（只校验清单与文件，不审计代码），面板顶部横幅常驻说明。
 - **面板打开更快**：清单拉取加 12 秒超时与一次重试，并做内存 / 数据目录 / 网络三级缓存。
 - **标题栏动作重排并等距**：从右往左是设置 → 速览 → 导入文件夹 → 刷新 → 插件中心，图标中心间距统一 36px。
 
@@ -1585,7 +1587,7 @@ fontTools，位于软件目录 `python-runtime/`）——**机器上没装 Pytho
 - **会动字体库的插件有警示**：申请了 `write:fonts`（启停 / 删除 / 移动字体）或 `import`
   （往库里加字体文件）的插件，卡片上带「改动字体库」标记，详情页顶部有整条警告。
   **上传不受影响**——提示只在下游，只在你准备安装时出现
-- **审核口径**：社区插件由 AI 自动核对规则后上架，审核**不会改动插件内容**；请只安装你信任的插件
+- **审核口径**：社区插件由自动校验核对规则（清单、文件类型、体积、权限申报、作者归属）后上架，**不会改动插件内容**、也**不审计代码**；请只安装你信任的插件
 - **清单缓存三级**（内存 → 本机数据目录 → 网络），拉取带 12 秒超时与一次重试，
   网络卡住不会一直转圈
 
@@ -1597,10 +1599,10 @@ fontTools，位于软件目录 `python-runtime/`）——**机器上没装 Pytho
 |---|---|
 | **① 连 GitHub** | 走 **设备码登录**：面板显示 8 位码，打开 `github.com/login/device`，输一次码并确认即可。令牌由主程序自己写到本机、用 **DPAPI 加密**，面板拿不到长期令牌。**浏览、下载、安装都不需要账号** |
 | **② 选来源** | 选**一个或多个插件文件夹**（系统目录框支持多选），或直接给一个 **`.zip` 包**。主程序在内存里解压、剥掉唯一的外层目录、跳过 `__MACOSX/` 与 `._*`，路径越界（`..` / 盘符 / 反斜杠）一律拒 |
-| **③ 核对清单** | 有 `plugin.json` 就自动预填（只有 `summary` / `description` 的运行时清单也能用，会兜底成简介与详情），没有就手填。校验与仓库 CI 逐条对齐：ID `2–40`（`a-z0-9.-`）、**名称 ≤ 15 个字**、版本 semver、入口脚本必须在包里、后缀白名单、单文件 10MB / 单插件 20MB、权限白名单、`apiLevel` |
-| **④ 提交** | 自动 fork 一次 → 逐文件上传 → 建提交 → 开 PR。**多个插件共用一次提交、一个 PR**，进度分四段显示 |
+| **③ 核对清单** | 有 `plugin.json` 就自动预填（只有 `summary` / `description` 的运行时清单也能用，会兜底成简介与详情），没有就手填。校验与仓库 CI 逐条对齐：ID 必须是 `FM-XXX-XXX`（大写 `FM` + 两段字母数字，≤ 40 字符）、**名称 ≤ 25 个字**、版本 semver、入口必须在包里且是 `.py` / `.js` / `.mjs` / `.cjs` / `.exe`、其余文件类型不限（只拒快捷方式与安装器）、单文件 10MB / 单插件 20MB、权限白名单、`apiLevel` |
+| **④ 提交** | 逐文件上传 → 建提交 → 开 PR（**走你自己的 fork**：提交前先把 fork 同步到上游最新，落后就停下来让你在浏览器点一次 Sync fork 再自动续跑）。**多个插件共用一次提交、一个 PR**，进度分四段显示 |
 
-**点完提交之后**：这几行会变成 **「已提交 #N」**——不能再编辑、也不会重复提交，表单同时清空，可以接着准备下一个插件（不用关掉面板）。顶部会写明下一步：**上传只是开审核请求，要等维护者合并**；合并后约 1 分钟重算清单，插件才出现在中心里。
+**点完提交之后**：这几行会变成 **「已提交 #N」**——不能再编辑、也不会重复提交，表单同时清空，可以接着准备下一个插件（不用关掉面板）。顶部会写明下一步：**上传只是开审核请求，自动校验通过后会自己合并上架**；合并后约 1 分钟重算清单，插件就出现在中心里。
 
 #### 下架自己的插件（不需要权限、不用等）
 
