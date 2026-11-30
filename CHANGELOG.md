@@ -6,8 +6,40 @@ All notable changes to FontManager are documented here. The format follows
 
 ## [未发布]
 
-> MCP 服务器脚本（`mcp/index.mjs`，1.3.0 → 1.5.0）。它**不随安装包分发**，也不进 `v2.8.7` tag ——
+> MCP 服务器脚本（`mcp/index.mjs`，1.3.0 → 1.6.0）。它**不随安装包分发**，也不进 `v2.8.7` tag ——
 > 用 MCP 的话取仓库里的这份文件即可；安装包本身仍是 2.8.7。
+
+### 新增（MCP 1.6.0）
+
+- **`list_curation`（第 17 个工具）**：在此之前「我哪些字体打了星、收藏了哪些」在 MCP 侧**根本读不回来** ——
+  `list_fonts` 连 `full:true` 的 33 个字段里都没有 `rating`/`favorite`，也没有任何 curation 读接口，
+  打完星只能靠直连 `GET /api/v1/curation` 旁证。现在一次调用就能拿到：默认只给
+  `counts{ratings,favorites,tags,collections,notes}` + `ratings` + `favorites`（实测 **643 B**），
+  `tags`/`collections`/`notes` 的明细一律留到 `full:true` —— 因为原始响应实测 **465 KB**，
+  其中 `notes` 一项就占 1992 个字族备注，默认视图把它搬出来等于重演「一次调用吃掉半屏上下文」的老毛病。
+- **`rate_font` 写完回读**：`POST /curation/rating` 之后立刻 `GET /curation` 核对，返回 `verified:true`
+  + 实际星级；`stars:0` 时确认该键真的消失；对不上给 `warning`（含实际值与期望值）。回读失败**不算写入失败**，
+  只降级成 `verified:false` + 说明。
+
+### 修复（MCP 1.6.0 — 同事 16 工具全量矩阵留下的 8 项文档/契约偏差）
+
+- **快照名写错时不再只说「没有这个快照」**：`delete_snapshot` / `apply_snapshot` 现在会先读一次快照表，
+  把现有名字列进错误（最多 10 个 + `共 N 份`）并指路 `list_snapshots` —— 与 `set_plugin_enabled` /
+  `uninstall_plugin` 对未知 id 的做法对齐。此前用户只知道名字错了，不知道该传什么。
+- **启停字体的返回体能自己解释自己了**：`activate_fonts` / `deactivate_fonts` 以前只回
+  `{ok,active,faces,skippedSystem}`——`skippedSystem:1` 在多字族调用时根本分不清是哪个没生效。现在补
+  `skippedFamilies`（按 `deactivatable` 预检点名，并与服务端计数做自洽检查）、`alreadyActive`/`alreadyInactive`，
+  以及 `changed`：**只有真有字面被改动才是 `true`** —— 传一组纯系统字体时服务端回 `faces:0`，
+  这时若还回 `changed:true`，Agent 会念成「已经启用了」，而实际一个都没启用。
+- **全部已处于目标状态时不再发空写请求**：`activate_fonts` 传一组已经全部启用的字族，现在直接回
+  `changed:false` + 「本来就是启用状态」，**一个 POST 都不发**（与 `set_plugin_enabled` 的 `changed:false` 对齐）。
+- **同名快照不再静默覆盖**：`take_snapshot` 建之前先查同名，覆盖时回 `overwritten:true` +
+  `previousEntries` / `previousCreatedAt`，并提示「想保留旧的就换个名字」——此前「以为建了新备份、
+  其实覆盖了旧的」完全没有提示。
+- **文档与实现对齐**：`take_snapshot` 的描述改回真实契约 `{ok,name,entries,slim,note}`；
+  明确写出「`full`/`enabled` 这类开关走**宽容布尔**（`true/1/"true"/"yes"/"on"/启用/开启` 与反向），
+  而 `uninstall_plugin.confirm` 是唯一只认严格布尔 `true` 的例外」；写明 `limit`/`offset` 接受数字字符串
+  （`"5"` → 5），非数字与小数报错。
 
 ### 修复（MCP 1.5.0 — 同事 140 条全量实测暴露的两条 P1）
 

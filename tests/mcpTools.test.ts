@@ -212,11 +212,15 @@ test("collectFamilies 跨页按字族去重", () => {
   assert.deepEqual(acc, ["A", "B", "C"]);
 });
 
-test("tools/list 暴露 16 个工具，含 delete_snapshot / uninstall_plugin", () => {
+test("tools/list 暴露 17 个工具，含 delete_snapshot / uninstall_plugin / list_curation", () => {
   const names = toolNames();
-  assert.equal(names.length, 16);
+  assert.equal(names.length, 17);
   assert.ok(names.includes("delete_snapshot"));
   assert.ok(names.includes("uninstall_plugin"), "卸载插件是第三轮新增的第 16 个工具");
+  assert.ok(
+    names.indexOf("list_curation") === names.indexOf("rate_font") + 1,
+    "list_curation 是 1.6.0 新增的第 17 个工具，紧跟在 rate_font 之后"
+  );
   for (const n of ["list_fonts", "activate_fonts", "deactivate_fonts", "rate_font"]) {
     assert.ok(names.includes(n), n);
   }
@@ -249,18 +253,30 @@ test("rate_font: 字族不存在时报错，且不写评分", async () => {
   }
 });
 
-test("rate_font: 正常路径 = 先探存在再 PUT 评分", async () => {
-  const s = stubFetch([
-    () => json({ total: 2, faces: [{ family: "Inter" }] }),
-    () => json({ ok: true, family: "Inter", stars: 5 }),
-  ]);
+test("rate_font: 正常路径 = 先探存在 → PUT 评分 → 回读 GET /curation 校验一致", async () => {
+  const s = stubFetchByUrl((url, call) => {
+    if (call.method === "GET" && url.includes("/fonts?family=")) {
+      return json({ total: 2, faces: [{ family: "Inter" }] });
+    }
+    if (call.method === "PUT") return json({ ok: true, family: "Inter", stars: 5 });
+    if (url.endsWith("/curation")) {
+      return json({ ratings: { Inter: 5 }, favorites: ["Inter"], tags: {}, collections: {}, notes: {} });
+    }
+    return json({});
+  });
   try {
     const out = await runTool("rate_font", { family: "Inter", stars: 5 });
-    assert.deepEqual(out, { ok: true, family: "Inter", stars: 5 });
-    assert.equal(s.calls.length, 2);
+    assert.equal(out.verified, true, "回读一致 → verified:true");
+    assert.equal(out.ok, true);
+    assert.equal(out.family, "Inter");
+    assert.equal(out.stars, 5);
+    assert.equal(out.warning, undefined, "一致时不该有 warning");
+    assert.equal(s.calls.length, 3, "探存在 → 写评分 → 回读，共 3 个请求");
     assert.equal(s.calls[1].method, "PUT");
     assert.ok(s.calls[1].url.endsWith("/curation/rating"));
     assert.deepEqual(s.calls[1].body, { family: "Inter", stars: 5 });
+    assert.equal(s.calls[2].method, "GET");
+    assert.ok(s.calls[2].url.endsWith("/curation"), "写完必须回读 /curation");
   } finally {
     s.restore();
   }
@@ -1065,8 +1081,8 @@ test("N3d. list_families: full:true 回全集，并在 note 里说明体积代�
   }
 });
 
-test("N3e. list_families 的 inputSchema 与工具数：四个新参数都在，工具数仍是 16", () => {
-  assert.equal(toolNames().length, 16, "这一轮不加工具，只补参数");
+test("N3e. list_families 的 inputSchema 与工具数：四个新参数都在，工具数 17（1.6.0 加了 list_curation）", () => {
+  assert.equal(toolNames().length, 17, "1.6.0 补了 list_curation（第 17 个）");
   const tool = TOOLS.find((t) => t.name === "list_families");
   assert.ok(tool, "list_families 必须还在");
   const props = Object.keys(tool.inputSchema.properties ?? {}).sort();
@@ -1653,5 +1669,491 @@ test("P3-2. install_plugin 复核：服务端没给 running → running:null + �
     assert.equal(s.calls.length, 2, "install + 复核用的 GET /plugins");
   } finally {
     s.restore();
+  }
+});
+
+// ═══════════ 1.6.0：16 工具全量矩阵暴露的 D1–D8（回读 / 预检 / 点名）═══════════
+//
+// 这一组的共同点：**主操作成功、返回体却看不出实际发生了什么**。
+// 每条都在「把实现退回 1.5.0」时变红：
+//   · D4 回退 → 错误里只有服务端那句「没有名为 X 的快照」，没有现有哪些；
+//   · D5 回退 → 没有 list_curation、rate_font 写完不回读（calls 只有 2 个）；
+//   · D6 回退 → 只有 skippedSystem 计数，没有 skippedFamilies；
+//   · D7 回退 → 没有 overwritten 字段（同名覆盖完全静默）；
+//   · D8 回退 → 启一个已启用的字族也发 POST，且返回体没有 changed；
+//   · D1/D2/D3 回退 → 描述里是旧形状 / 没写宽容布尔与数字字符串。
+
+/** `/fonts?family=X` 的预检响应（字面只有 id/family/active/deactivatable 这几个关键字段）。 */
+function fontProbe(
+  faces: Array<{ family: string; active?: boolean; deactivatable?: boolean }>
+) {
+  return json({ total: faces.length, offset: 0, limit: 200, faces });
+}
+
+/** 两个真实快照名（本机实测：fthth 1220 条 / 852 4 条），D4 的断言要看到它们。 */
+function snapshotsBody() {
+  return json({
+    snapshots: [
+      { name: "fthth", createdAt: 1795159878349, entries: new Array(1220).fill({ family: "F" }) },
+      { name: "852", createdAt: 1796022210849, entries: new Array(4).fill({ family: "G" }) },
+    ],
+  });
+}
+
+test("D4a. delete_snapshot{不存在}：错误里列出 fthth / 852 与「共 2 份」，并指路 list_snapshots", async () => {
+  const s = stubFetchByUrl((_url, call) =>
+    call.method === "DELETE"
+      ? {
+          status: 400,
+          body: JSON.stringify({ error: "没有名为「qa-no-such-snapshot-xyz」的快照" }),
+        }
+      : snapshotsBody()
+  );
+  try {
+    await assert.rejects(
+      () => runTool("delete_snapshot", { name: "qa-no-such-snapshot-xyz" }),
+      (e: Error) => {
+        assert.match(e.message, /没有名为「qa-no-such-snapshot-xyz」的快照/);
+        assert.match(e.message, /什么都没删/, "要说清什么都没发生");
+        assert.match(e.message, /fthth/, "现有快照要**点名**");
+        assert.match(e.message, /852/);
+        assert.match(e.message, /共 2 份/, "要给出总数");
+        assert.match(e.message, /list_snapshots/, "要给下一步");
+        return true;
+      }
+    );
+    assert.equal(s.calls.length, 2, "DELETE 失败后要再读一遍名单");
+    assert.equal(s.calls[1].method, "GET");
+    assert.ok(s.calls[1].url.endsWith("/snapshots"));
+  } finally {
+    s.restore();
+  }
+});
+
+test("D4b. apply_snapshot{不存在}：同样列出名单，且直说「什么都没改」", async () => {
+  const s = stubFetchByUrl((_url, call) =>
+    call.method === "POST"
+      ? {
+          status: 400,
+          body: JSON.stringify({ error: "没有名为「写错的名字」的快照" }),
+        }
+      : snapshotsBody()
+  );
+  try {
+    await assert.rejects(
+      () => runTool("apply_snapshot", { name: "写错的名字" }),
+      (e: Error) => {
+        assert.match(e.message, /没有名为「写错的名字」的快照/);
+        assert.match(e.message, /什么都没改/);
+        assert.match(e.message, /fthth/);
+        assert.match(e.message, /共 2 份/);
+        return true;
+      }
+    );
+    assert.equal(s.calls.length, 2, "apply 失败后要再读一遍名单");
+  } finally {
+    s.restore();
+  }
+});
+
+test("D4c. 快照存在但写入因别的原因失败 → 原样抛出（不许把原因说成「不存在」）", async () => {
+  const s = stubFetchByUrl((_url, call) =>
+    call.method === "DELETE"
+      ? { status: 500, body: JSON.stringify({ error: "磁盘忙" }) }
+      : snapshotsBody()
+  );
+  try {
+    await assert.rejects(
+      () => runTool("delete_snapshot", { name: "852" }),
+      (e: Error) => {
+        assert.match(e.message, /磁盘忙/, "原始原因要保留");
+        assert.ok(!/没有名为/.test(e.message), "名字在名单里，不能说它不存在");
+        return true;
+      }
+    );
+  } finally {
+    s.restore();
+  }
+});
+
+test("D5a. list_curation 默认瘦身：五个计数 + ratings + favorites，**不含 tags/collections/notes 明细**", async () => {
+  const s = stubFetchByUrl(() =>
+    json({
+      tags: { Inter: ["无衬线"], Lora: ["衬线"] },
+      collections: { 常用: ["Inter", "Lora"], 待审: ["852"] },
+      favorites: ["Inter", "Lora", "Source Han Sans"],
+      ratings: { Inter: 5, Lora: 3 },
+      // notes 是原始响应里最大的一块（真机 1992 个键 / 整份 465KB），默认绝不能搬
+      notes: { Inter: "主标题用" },
+    })
+  );
+  try {
+    const out = await runTool("list_curation", {});
+    assert.equal(out.slim, true);
+    assert.deepEqual(out.counts, {
+      ratings: 2,
+      favorites: 3,
+      tags: 2,
+      collections: 2,
+      notes: 1,
+    }, "counts 五个键都要有（notes 是体积大头，必须计数但不搬明细）");
+    assert.deepEqual(out.ratings, { Inter: 5, Lora: 3 }, "ratings 原样给（很小）");
+    assert.deepEqual(out.favorites, ["Inter", "Lora", "Source Han Sans"]);
+    assert.equal(out.tags, undefined, "默认不搬 tags");
+    assert.equal(out.collections, undefined, "默认不搬 collections");
+    assert.equal(out.notes, undefined, "默认**绝不能**搬 notes（真机 1992 键 / 465KB）");
+    assert.match(out.note, /full:true/);
+    assert.match(out.note, /465KB/, "要告诉调用方整份有多大");
+    // 默认视图必须真的小：本夹具比真机小得多，但结构体积应该是个位数 KB
+    assert.ok(
+      Buffer.byteLength(JSON.stringify(out), "utf8") < 2048,
+      `默认视图要 ≤ 2KB，实测 ${Buffer.byteLength(JSON.stringify(out), "utf8")} B`
+    );
+    assert.equal(s.calls.length, 1);
+    assert.ok(s.calls[0].url.endsWith("/curation"), "只读 GET /curation");
+  } finally {
+    s.restore();
+  }
+});
+
+test("D5b. list_curation full:true 原样返回整个对象，并写明「约 465KB、主要是 notes」", async () => {
+  const body = {
+    tags: { Inter: ["无衬线"] },
+    collections: { 常用: ["Inter"] },
+    favorites: ["Inter"],
+    ratings: { Inter: 4 },
+    notes: { Inter: "备注", Lora: "另一条" },
+  };
+  const s = stubFetchByUrl(() => json(body));
+  try {
+    const out = await runTool("list_curation", { full: true });
+    assert.equal(out.full, true);
+    assert.deepEqual(out.tags, body.tags, "full:true 要原样给 tags");
+    assert.deepEqual(out.collections, body.collections);
+    assert.deepEqual(out.notes, body.notes, "full:true 才给 notes 明细");
+    assert.deepEqual(out.ratings, body.ratings);
+    assert.match(out.note, /465KB/, "要把体积代价写进 note");
+    assert.match(out.note, /notes/, "要点明体积主要是 notes");
+    assert.equal(out.slim, undefined, "full 视图不是瘦身视图");
+  } finally {
+    s.restore();
+  }
+});
+
+test("D5c. rate_font 回读不一致 → verified:false + warning 同时给出实际值与期望值", async () => {
+  const s = stubFetchByUrl((url, call) => {
+    if (call.method === "GET" && url.includes("/fonts?family=")) {
+      return json({ total: 1, faces: [{ family: "Inter" }] });
+    }
+    if (call.method === "PUT") return json({ ok: true, family: "Inter", stars: 5 });
+    return json({ ratings: { Inter: 3 }, favorites: [], tags: {}, collections: {}, notes: {} });
+  });
+  try {
+    const out = await runTool("rate_font", { family: "Inter", stars: 5 });
+    assert.equal(out.verified, false);
+    assert.match(String(out.warning), /3/, "实际值 3 要露出来");
+    assert.match(String(out.warning), /5/, "期望值 5 要露出来");
+    assert.match(String(out.warning), /不一致/);
+    assert.match(String(out.warning), /list_curation|再看一次/, "要给下一步");
+  } finally {
+    s.restore();
+  }
+});
+
+test("D5d. rate_font stars:0 且回读里那个键已消失 → verified:true（清干净了）", async () => {
+  const s = stubFetchByUrl((url, call) => {
+    if (call.method === "GET" && url.includes("/fonts?family=")) {
+      return json({ total: 1, faces: [{ family: "Inter" }] });
+    }
+    if (call.method === "PUT") return json({ ok: true, family: "Inter", stars: 0 });
+    return json({ ratings: {}, favorites: ["Inter"], tags: {}, collections: {}, notes: {} });
+  });
+  try {
+    const out = await runTool("rate_font", { family: "Inter", stars: 0 });
+    assert.equal(out.verified, true);
+    assert.match(String(out.note), /收藏/, "要提醒「清评分不撤收藏」");
+    assert.equal(out.warning, undefined);
+  } finally {
+    s.restore();
+  }
+});
+
+test("D5e. rate_font 回读失败只降级：不报写入失败，verified:false + note 说清", async () => {
+  const s = stubFetchByUrl((url, call) => {
+    if (call.method === "GET" && url.includes("/fonts?family=")) {
+      return json({ total: 1, faces: [{ family: "Inter" }] });
+    }
+    if (call.method === "PUT") return json({ ok: true, family: "Inter", stars: 4 });
+    return { status: 500, body: JSON.stringify({ error: "整理数据坏了" }) };
+  });
+  try {
+    const out = await runTool("rate_font", { family: "Inter", stars: 4 });
+    assert.equal(out.ok, true, "PUT 已经 200 了，不能因为回读失败说没写成");
+    assert.equal(out.verified, false);
+    assert.match(String(out.note), /写入请求已成功/, "要说清写入是成功的");
+    assert.match(String(out.note), /回读/, "要说清失败的是回读");
+    assert.equal(out.warning, undefined, "回读失败不等于不一致，别用 warning 吓人");
+  } finally {
+    s.restore();
+  }
+});
+
+test("D6a. deactivate_fonts 点名被跳过的系统字体（不再只有一个 skippedSystem 计数）", async () => {
+  // 一个系统字体 + 一个库内字体：库内那个真的停了（faces:1），系统那个被跳过
+  const s = stubFetchByUrl((url, call) => {
+    if (call.method === "POST") {
+      return json({ ok: true, active: false, faces: 1, skippedSystem: 1 });
+    }
+    const family = new URL(url).searchParams.get("family") ?? "";
+    return family === "Bradley Hand ITC"
+      ? fontProbe([{ family, active: true, deactivatable: false }])
+      : fontProbe([{ family, active: true, deactivatable: true }]);
+  });
+  try {
+    const out = await runTool("deactivate_fonts", {
+      families: ["Bradley Hand ITC", "_evol"],
+    });
+    assert.deepEqual(out.skippedFamilies, ["Bradley Hand ITC"], "要**点名**，不是只给计数");
+    assert.equal(out.changed, true, "库内那个真的有字面被改动 → changed:true");
+    assert.equal(out.skippedSystem, 1, "原字段要保留");
+    assert.match(String(out.note), /系统字体/);
+    assert.match(String(out.note), /Bradley Hand ITC/);
+    assert.ok(!/对不上/.test(String(out.note)), "预检 1 面 vs 服务端 1 面自洽，不该报警");
+    assert.equal(s.calls.filter((c) => c.method === "POST").length, 1, "没全部停用 → 要真发请求");
+  } finally {
+    s.restore();
+  }
+});
+
+test("D6b. 预检失败只降级：照样发停用请求，note 说清「无法点名」", async () => {
+  const s = stubFetchByUrl((_url, call) =>
+    call.method === "POST"
+      ? json({ ok: true, active: false, faces: 3, skippedSystem: 0 })
+      : { status: 500, body: JSON.stringify({ error: "字体库忙" }) }
+  );
+  try {
+    const out = await runTool("deactivate_fonts", { families: ["Inter"] });
+    assert.equal(out.ok, true, "预检失败不能连累主操作");
+    assert.equal(out.changed, true);
+    assert.match(String(out.note), /预检失败，无法点名被跳过的字族/);
+    assert.ok(!("skippedFamilies" in out), "预检没跑成就不该编一个空名单");
+    assert.equal(s.calls.filter((c) => c.method === "POST").length, 1);
+  } finally {
+    s.restore();
+  }
+});
+
+test("D7a. take_snapshot 覆盖同名 → overwritten:true + 旧条目数 / 旧建立时间 + 提醒换名字", async () => {
+  const old = { name: "全量", createdAt: 1795159878349, entries: new Array(3).fill({ family: "F" }) };
+  const made = { name: "全量", createdAt: 1796022210849, entries: new Array(4).fill({ family: "F" }) };
+  const s = stubFetchByUrl((_url, call) =>
+    call.method === "POST"
+      ? json({ ok: true, snapshots: [made] })
+      : json({ snapshots: [old] })
+  );
+  try {
+    const out = await runTool("take_snapshot", { name: "全量" });
+    assert.equal(out.overwritten, true);
+    assert.equal(out.previousEntries, 3, "原快照的条目数");
+    assert.equal(out.previousCreatedAt, 1795159878349, "原快照的建立时间");
+    assert.equal(out.entries, 4, "这次新建的条目数仍照旧给");
+    assert.match(out.note, /覆盖/, "要说清覆盖了同名快照");
+    assert.match(out.note, /换个名字/, "要给下一步");
+    assert.equal(s.calls.length, 2, "建之前先查一次同名");
+    assert.equal(s.calls[0].method, "GET");
+  } finally {
+    s.restore();
+  }
+});
+
+test("D7b. take_snapshot 没有同名 → overwritten:false（字段恒在），不提覆盖", async () => {
+  const made = { name: "新的", createdAt: 1796022210849, entries: [{ family: "F" }] };
+  const s = stubFetchByUrl((_url, call) =>
+    call.method === "POST" ? json({ ok: true, snapshots: [made] }) : json({ snapshots: [] })
+  );
+  try {
+    const out = await runTool("take_snapshot", { name: "新的" });
+    assert.equal(out.overwritten, false, "恒为布尔，不能用 undefined");
+    assert.equal(out.previousEntries, undefined);
+    assert.equal(out.previousCreatedAt, undefined);
+    assert.ok(!/覆盖/.test(String(out.note)), "没覆盖就别提");
+    assert.equal(out.slim, true);
+  } finally {
+    s.restore();
+  }
+});
+
+test("D8a. activate_fonts 全部已启用 → changed:false + alreadyActive，且**一个写请求都不发**", async () => {
+  const s = stubFetchByUrl(() =>
+    fontProbe([{ family: "_evol", active: true, deactivatable: true }])
+  );
+  try {
+    const out = await runTool("activate_fonts", { families: ["_evol"] });
+    assert.equal(out.changed, false);
+    assert.equal(out.ok, true);
+    assert.deepEqual(out.alreadyActive, ["_evol"]);
+    assert.match(String(out.note), /本来就是启用状态，没有重复操作/);
+    assert.equal(
+      s.calls.filter((c) => c.method === "POST").length,
+      0,
+      "changed:false 分支必须真的不发写请求（会往注册表写）"
+    );
+    assert.equal(s.calls.length, 1, "只允许那一次预检 GET");
+  } finally {
+    s.restore();
+  }
+});
+
+test("D8b. deactivate_fonts 全部已停用 → changed:false + alreadyInactive，且一个写请求都不发", async () => {
+  const s = stubFetchByUrl(() =>
+    fontProbe([{ family: "Inter", active: false, deactivatable: true }])
+  );
+  try {
+    const out = await runTool("deactivate_fonts", { families: ["Inter"] });
+    assert.equal(out.changed, false);
+    assert.deepEqual(out.alreadyInactive, ["Inter"]);
+    assert.match(String(out.note), /本来就是停用状态，没有重复操作/);
+    assert.equal(s.calls.filter((c) => c.method === "POST").length, 0);
+    assert.equal(s.calls.length, 1);
+  } finally {
+    s.restore();
+  }
+});
+
+test("D8c. 只有部分已启用 → changed:true + alreadyActive 名单，且照常发一次 POST", async () => {
+  const s = stubFetchByUrl((url, call) => {
+    if (call.method === "POST") {
+      return json({ ok: true, active: true, faces: 2, skippedSystem: 0 });
+    }
+    const family = new URL(url).searchParams.get("family") ?? "";
+    return fontProbe([
+      {
+        family,
+        active: family === "A",
+        deactivatable: true,
+      },
+    ]);
+  });
+  try {
+    const out = await runTool("activate_fonts", { families: ["A", "B"] });
+    assert.equal(out.changed, true);
+    assert.equal(out.ok, true);
+    assert.deepEqual(out.alreadyActive, ["A"], "已启用的只列 A");
+    const posts = s.calls.filter((c) => c.method === "POST");
+    assert.equal(posts.length, 1, "有一个没启用 → 要真发请求");
+    assert.deepEqual(posts[0].body, { families: ["A", "B"] });
+  } finally {
+    s.restore();
+  }
+});
+
+test("D8d. POST 回 faces:0（纯系统字体）→ changed:false + skippedFamilies 点名 + note「没有任何字面」", async () => {
+  // 真机实测：deactivate_fonts{families:["Bradley Hand ITC"]} → {ok, active:false, faces:0, skippedSystem:1}
+  // 一个字体都没被停用，所以 changed 必须是 false —— 否则 Agent 会念成「已经停用了」。
+  // 注意这条**走**了 POST（系统字体本来就 active，预检不会短路「已经停用」），
+  // 所以它验的正是「发过写请求但什么都没变」这一支。
+  const s = stubFetchByUrl((_url, call) =>
+    call.method === "POST"
+      ? json({ ok: true, active: false, faces: 0, skippedSystem: 1 })
+      : fontProbe([{ family: "Bradley Hand ITC", active: true, deactivatable: false }])
+  );
+  try {
+    const out = await runTool("deactivate_fonts", { families: ["Bradley Hand ITC"] });
+    assert.equal(out.changed, false, "faces:0 = 没有任何字面被改动 → changed:false");
+    assert.equal(out.ok, true, "服务端说 ok，但这不等于「改动了」");
+    assert.deepEqual(out.skippedFamilies, ["Bradley Hand ITC"], "要点名为什么动不了");
+    assert.match(String(out.note), /没有任何字面/, "要把「什么都没变」说透");
+    assert.match(String(out.note), /faces:0/);
+    assert.match(String(out.note), /skippedSystem=1/);
+    assert.ok(
+      !/本来就是停用状态/.test(String(out.note)),
+      "这一支不是「本来就已停用」的预检短路，文案不能混"
+    );
+    assert.equal(
+      s.calls.filter((c) => c.method === "POST").length,
+      1,
+      "这一支确实发过 POST（不同于预检短路那一支）"
+    );
+
+    // 降级路径：预检挂了、服务端仍回 faces:0 —— 不能猜原因，只说结果
+    const s2 = stubFetchByUrl((_url, call) =>
+      call.method === "POST"
+        ? json({ ok: true, active: false, faces: 0, skippedSystem: 1 })
+        : { status: 500, body: JSON.stringify({ error: "字体库忙" }) }
+    );
+    try {
+      const out2 = await runTool("deactivate_fonts", { families: ["Bradley Hand ITC"] });
+      assert.equal(out2.changed, false, "没有预检也照样按 faces:0 给 changed:false");
+      assert.match(String(out2.note), /没有任何字面/);
+      assert.ok(
+        !/都是系统字体/.test(String(out2.note)),
+        "预检缺失时不许断言原因（可能是别的原因导致 faces:0）"
+      );
+      assert.match(String(out2.note), /list_fonts/, "要给查法");
+    } finally {
+      s2.restore();
+    }
+  } finally {
+    s.restore();
+  }
+});
+
+test("D1. take_snapshot 的描述写的是**真实**返回形状 {ok,name,entries,slim,note}", () => {
+  const tool = TOOLS.find((t) => t.name === "take_snapshot");
+  assert.ok(tool);
+  const d = String(tool.description);
+  for (const field of ["ok", "name", "entries", "slim", "note"]) {
+    assert.ok(d.includes(field), `描述里要写 ${field}`);
+  }
+  assert.match(d, /不回整份快照表/, "「不回整份快照表」这条要保留");
+  assert.ok(
+    !/\{ok,\s*name,\s*entries\}/.test(d),
+    "旧的错形状 {ok,name,entries} 必须消失（实际还有 slim/note）"
+  );
+});
+
+test("D2/D3. 宽容布尔与数字字符串写进 schema 描述，且行为与文档一致", async () => {
+  const prop = (tool: string, key: string) => {
+    const t = TOOLS.find((x) => x.name === tool);
+    assert.ok(t, tool);
+    const p = (t.inputSchema.properties as Record<string, { description?: string }>)[key];
+    assert.ok(p, `${tool}.${key}`);
+    return String(p.description);
+  };
+  for (const tool of ["list_fonts", "list_families", "list_plugins"]) {
+    assert.match(prop(tool, "full"), /宽容布尔/, `${tool}.full 要写清宽容布尔`);
+  }
+  assert.match(prop("set_plugin_enabled", "enabled"), /宽容布尔/);
+  assert.match(
+    prop("set_plugin_enabled", "enabled"),
+    /uninstall_plugin\.confirm/,
+    "要指出唯一例外是 uninstall_plugin.confirm"
+  );
+  assert.match(prop("list_fonts", "limit"), /数字字符串/);
+  assert.match(prop("list_fonts", "limit"), /小数|非数字/);
+
+  // 行为对齐文档：数字字符串与宽容布尔照收
+  const s = stubFetch([() => json({ total: 33, offset: 0, limit: 5, faces: [{ id: "a", family: "A" }] })]);
+  try {
+    const out = await runTool("list_fonts", { limit: "5", full: "yes" });
+    assert.ok(s.calls[0].url.includes("limit=5"), "limit:\"5\" 要当成 5 发出去");
+    assert.equal(out.full, true, "full:\"yes\" 走宽容布尔");
+    assert.equal(out.slim, undefined);
+    await assert.rejects(() => runTool("list_fonts", { limit: "abc" }), /整数/);
+    await assert.rejects(() => runTool("list_fonts", { limit: 1.5 }), /整数/);
+  } finally {
+    s.restore();
+  }
+
+  // 唯一例外：uninstall_plugin.confirm 不走宽容（一个请求都不发）
+  const s2 = stubFetch([() => json({ plugins: [] })]);
+  try {
+    await assert.rejects(
+      () => runTool("uninstall_plugin", { id: "FM-X", confirm: "yes" as unknown as boolean }),
+      /布尔 true/
+    );
+    assert.equal(s2.calls.length, 0);
+  } finally {
+    s2.restore();
   }
 });

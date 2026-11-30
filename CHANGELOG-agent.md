@@ -2,6 +2,34 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · MCP 第六轮：对齐 8 项文档/契约偏差 + 新增评分回读工具（1.5.0 → 1.6.0，slow 卡）
+
+**来源**：同事 16 工具全量矩阵（`spaces/2026-11-30-16-23-27/FontManager-MCP-测试报告-2026-11-30.md`，83 次执行 / 去重 79 条 / PASS 83 / FAIL 0 / **0 个 P0、0 个 P1**，8 项 P2–P3）。用户 17:04：「尝试复现有问题的地方，然后修复，分派给子智能体去做，然后更新上传到 GitHub 公开仓库，还有包含上传的所有说明文档到最新说明。」
+
+**主理人复现**：D1/D2/D3/D4/D5 真机只用只读 + 一个安全负向调用即复现（`full:"yes"` 返回 33 字段全量、`limit:"5"` 返回 5 条、未知名快照不列已有名单、`list_fonts` 无 `rating`/无 curation 读工具）；D6/D7/D8 用代码路径确认（`activate_fonts` 原样透传、`take_snapshot` 无同名预检）。**另外量到一条报告没写的事实：`GET /curation` 原始响应 465,169 B，其中 `notes` 一项就 1992 键** —— 直接决定了新工具默认视图的边界。
+
+**修法（`mcp/index.mjs` 1.5.0 → 1.6.0，工具 16 → 17）**
+
+- **D5（本轮唯一新能力）**：新增 `list_curation`，默认 `{counts{ratings,favorites,tags,collections,notes}, ratings, favorites, slim, note}` = **643 B**，明细零泄漏；`full:true` 才回 465KB 原始对象。`rate_font` 写完 `GET /curation` 回读 `verified`（`stars:0` 要确认键消失），回读失败只降级不抛错。
+- **D4**：快照名写错时列已有名字（≤10 + `共 N 份`）+ 指路 `list_snapshots`；成功路径不多发请求；名字在名单里就**原样抛**原始错误（不把权限/磁盘忙说成「不存在」）。
+- **D6**：启停前按字族预检（每族 1 个 `GET /fonts?family=…&limit=200`），返回 `skippedFamilies` 点名 + 与 `skippedSystem` 自洽检查；预检失败只降级、**不编空名单**。
+- **D7**：`take_snapshot` 同名 → `overwritten:true` + `previousEntries`/`previousCreatedAt` + note（此前静默覆盖，用户以为建了新备份）。
+- **D8**：全部已处于目标状态 → `changed:false` + **0 个 POST**；`changed` 由服务端 `faces>0` 决定 —— 传纯系统字体时 `faces:0`，此时若回 `changed:true`，Agent 会念成「已经启用了」，而那正是一个都没启用（这条是主理人拍板改的，工程师初版按 spec 字面实现）。
+- **D1/D2/D3**：文档与 schema 对齐（`take_snapshot` 真实契约；宽容布尔写清 `true/1/"true"/"yes"/"on"/启用/开启`，`uninstall_plugin.confirm` 是唯一严格例外；`limit`/`offset` 接受数字字符串）。
+
+**测试**：单测 57 → **75**（新增 18 条：D4a-c、D5a-e、D6a/b、D7a/b、D8a-d、D1、D2/D3）。反向验证三组各自变红：`changed→true` 红 D8d、`snapshotFailure` 直接抛红 D4a/D4b、`counts` 去 `notes` 红 D5a；恢复后 md5 逐字一致。
+
+**门禁**：G1 OK / G2 `✓ built in 14.99s` / G3 629-628-0-1 / G4 `Finished 33.48s` / G5 `348 passed / 16 ignored` / G6 `FAIL 0 · WARN 2`（既有）/ G7 `on`；M6、M2-M3、M10 `81`、M11 `92 条 0 失效`、spec `通过`；M15 `slow`（S5 ×3 + S7 8 文件/1391 行）；M1 `通过：8 个改动文件全部在写入范围内`。
+
+**真机与隔离验证**：真机只读 10/10（17 工具、`list_curation` 643 B、`full:true` 465,450 B、D4 文案含 `fthth / 852（共 2 份）`、`activate_fonts{_evol}` → `changed:false` + **POST=0**）；隔离假 API 11/11（D4a、D6a/b、D7a/b、D8a/b/d + 降级、D5c/e）。用户真实数据全程未动（插件 0.4.0 仍 enabled+running、`ratings {_evol:5}`、`favorites` 未新增）。
+
+**文档收尾（QA 挑出的 3 处，主理人改）**：`mcp/README.md` 行 102 补齐 `notes`/`slim`/`note`、三处 `633 B` → `643 B`；根 `README.md` 把「11 → 16 tools」改成「at the time of the 2.8.7 release」（中文同），消除与 17 的冲突。
+
+**未做（有意）**：N1（`apply_snapshot` 按 PS 名匹配 → 注册表孤儿 `(2)`，本机存量 75 条）在 **LB-03 `services/snapshot.rs`**，需单独开卡 + 影响分析三问 + `CODEOWNERS` 人工批准 + 存量去重授权；「撤销收藏」写能力留待下一张卡。
+
+**涉及文件**：`mcp/index.mjs`、`mcp/README.md`、`mcp/package.json`、`tests/mcpTools.test.ts`、`README.md`、`CHANGELOG.md`、`CHANGELOG-agent.md`、`STATE.md`、`.spec/mcp-sixth-round/spec.md`、`docs/agents/cards/2026-11-30-mcp-sixth-round.md`
+
+
 ## 2026-11-30 · MCP 第五轮：license 对齐服务端真值 + 运行中安装不再留半更新（slow 卡，S5 契约面）
 
 **来源**：同事 15:03 的 140 条全量实测（`spaces/2026-11-30-15-03-14/_fm_test/MCP测试报告.md`，134 PASS / 6 FAIL，P1×2 + P2×6）。用户 15:40：「看完后修复需要修复的内容，修复完成后上传。」

@@ -84,7 +84,7 @@
 - Claude Desktop：`claude_desktop_config.json` 同上。
 - Cursor：MCP 设置页同上。
 
-## 提供的工具（16 个）
+## 提供的工具（17 个）
 
 | 工具 | 作用 |
 |---|---|
@@ -92,13 +92,14 @@
 | `list_fonts` | 查字体库：`query` / `family` / `license` / `limit` / `offset` / `full`。**默认瘦身**，`full:true` 才给原始字段 |
 | `list_families` | 字族名（去重）：`query` / `limit` / `offset` / `full`。**默认只回 200 条并分页**（整表约 88KB / 4215 条）。想知道某个字族的准确名字用 `query` 定位，别翻页 |
 | `fonts_by_license` | 按版权分类列字族：`free` / `free_commercial` / `free_personal` / `paid` / `unknown`，自动翻页拉全量。`free` 是**聚合别名**（= `free_commercial` + `free_personal`，实测 957+184=1141 面），返回体多 `breakdown`；另带 `coverage{faces,classified,unclassified}` 说明有多少面任何分类都查不到。详见下面「`license` 的取值与 `coverage`」 |
-| `activate_fonts` | 启用字族（写注册表，立刻在别的软件里可用） |
-| `deactivate_fonts` | 停用字族（系统字体改不动，会跳过并在结果里说明） |
+| `activate_fonts` | 启用字族（写注册表，立刻在别的软件里可用）。返回体带 `changed` —— **只有真有字面被改动（`faces>0`）才为 `true`**：请求的字族**全部已启用**时 `changed:false` 且**一个写请求都不发**（`alreadyActive` 列出它们）；全是系统字体时也是 `changed:false` + `skippedFamilies` 点名。见下面「启停的 `changed` / `skippedFamilies` / `alreadyActive`」 |
+| `deactivate_fonts` | 停用字族（系统字体改不动，会在 `skippedFamilies` 里**点名**）。全部已停用时 `changed:false` + `alreadyInactive`，同样不发写请求；发过写请求但 `faces:0` 时也是 `changed:false` |
 | `list_snapshots` | 快照列表：默认只给 `name` / `createdAt` / `entries`（条目数），`full:true` 才给 entries 明细 |
-| `take_snapshot` | 新建快照：不传 `families` = 收录当前已启用的全部字体（**全量快照**）。传 `families` = **局部快照**，收录这些字族的**全部**字面（含当前未启用的，应用时会一并启用）。返回只给 `{ok,name,entries}` |
-| `apply_snapshot` | 应用快照。⚠ **破坏性**：快照之外、当前已启用的库内字体会被停用，见下面「`apply_snapshot` 是破坏性操作」 |
-| `delete_snapshot` | 删除快照（试用 / 测试后收尾用） |
-| `rate_font` | 打 1~5 星（自动收进收藏），传 0 清除评分 |
+| `take_snapshot` | 新建快照：不传 `families` = 收录当前已启用的全部字体（**全量快照**）。传 `families` = **局部快照**，收录这些字族的**全部**字面（含当前未启用的，应用时会一并启用）。返回 `{ok, name, entries, slim, note}`；同名快照会**覆盖**，命中时另带 `overwritten:true` + `previousEntries` / `previousCreatedAt`。见下面「`take_snapshot` 会覆盖同名快照」 |
+| `apply_snapshot` | 应用快照。⚠ **破坏性**：快照之外、当前已启用的库内字体会被停用，见下面「`apply_snapshot` 是破坏性操作」。快照名不存在时会列出**现有哪几份** |
+| `delete_snapshot` | 删除快照（试用 / 测试后收尾用）。名字不存在时同样会列出**现有哪几份**（最多 10 个 + 共 N 份） |
+| `rate_font` | 打 1~5 星（自动收进收藏），传 0 清除评分。写完**回读** `GET /curation` 校验，返回 `verified`；不一致给 `warning` |
+| `list_curation` | **整理数据只读**：哪些字族打了星、收藏了哪些、有哪些标签与分组。默认 `{counts{ratings,favorites,tags,collections,notes}, ratings, favorites, slim, note}`，`full:true` 才给 `tags` / `collections` / `notes` 明细。`rate_font` 写完的回读就用它 |
 | `list_plugins` | 列出已装插件与启停 / 报错状态。**默认瘦身**（10 个字段：`id/name/version/enabled/running/bundled/interpreter/error/dir/menus`），`full:true` 才给原始全量数据；`query` 按 id / 名字过滤。`enabled` 是开关，`running` 是进程是否真的活着 —— 两个是两件事（服务端若没给 `running`，这份投影按 `false` 处理；`install_plugin` 的复核则如实报 `null` + `runningKnown:false`，不替服务端下结论） |
 | `set_plugin_enabled` | 启用 / 停用插件（对应插件中心的开关）。`enabled` 省略 = 启用，显式 `false` = 停用。只是**停用**，插件仍留在磁盘上 |
 | `uninstall_plugin` | **彻底卸载**插件：先停用再删插件目录。`confirm` 只认 JSON 布尔 `true`；内置插件（`bundled:true`）一律拒删；只删插件根目录下一层。返回体带 `stopped` 说明当时是否先停用过。见下面「`uninstall_plugin` 的 confirm 与路径守卫」 |
@@ -115,6 +116,9 @@
   要某个字族的准确名字请用 `query`（大小写无关子串匹配），**别靠翻页找**；确实要看全表才传 `full:true`。
 - `fonts_by_license` 自己翻页（页大小 2000，最多 20 页）；只有撞到安全上限时 `truncated` 才为 `true`，并附 `note` 说明拉到哪了。
   它另外会打 5 个 `limit=1` 的轻量请求算 `coverage`（全库 total + 四个分类 total），所以一次调用大约 2~8 个请求。
+- `list_curation` 默认视图 **643 B**（五个计数 + `ratings` + `favorites`）；`full:true` **465KB** ——
+  绝大部分是 `notes`（本机 1992 个字族备注）。**默认视图绝不搬 tags / collections / notes 明细**，
+  否则一次调用比瘦身前的 `list_families`（88KB）还大 5 倍。
 
 ### `license` 的取值与 `coverage`
 
@@ -163,11 +167,132 @@ MCP 的返回体会被 Agent 整段读进上下文，而服务端几个接口的
 | `list_fonts` | 每个字面只给 `id/family/style/weight/italic/active/path/postscriptName/deactivatable/source` | 服务端原始对象（含 `copyright`/`localizedNames`/`panose`/`previewPath`…） | 50 条：86.6KB → 17.8KB |
 | `list_families` | 只回 `limit` 条（默认 200）+ `total`/`hasMore`/`nextOffset`，`query` 先在 MCP 层过滤 | 全部字族名（不做投影，只是不分页） | 默认 3.9KB；`full:true` **88,202 B**（整表 4215 条） |
 | `list_snapshots` | `{name, createdAt, entries: <条目数>}` | 带每条的 `family/key/style/system` 明细 | 2 份快照：188KB → 0.5KB |
-| `take_snapshot` | `{ok, name, entries: <条目数>}` | 无（本工具不提供 full，要看全表用 `list_snapshots{full:true}`） | 全量快照一次：336KB → 约 0.3KB（按字段估算，没为量体积真去建快照） |
+| `take_snapshot` | `{ok, name, entries: <条目数>, slim, overwritten}`（覆盖时另带 `previousEntries` / `previousCreatedAt`） | 无（本工具不提供 full，要看全表用 `list_snapshots{full:true}`） | 全量快照一次：336KB → 约 0.3KB（按字段估算，没为量体积真去建快照） |
 | `list_plugins` | 10 个字段（含 `running`）+ `menus` 按挂点分组只留短标签 | manifest 原始字段（`description` 单个上千字） | 单插件 2.9KB → 1.1KB |
+| `list_curation` | `counts{ratings,favorites,tags,collections,notes}` + `ratings` + `favorites` | 整个 `GET /curation` 对象（`tags` / `collections` / `notes` 明细） | 默认 **643 B** vs `full:true` **465KB**（几乎全是 `notes`：本机 1992 个字族备注） |
 
 > `list_fonts` 默认视图剩下的 10 个字段里，`id` 与 `path` 是长路径（本机一条 ≈ 120 字节），
 > 所以 50 条仍有 17.8KB。还想更省就 `limit` 小一点、用 `family` 精确查，或按 `offset` 分页。
+
+### 参数宽容度：开关走「宽容布尔」，数字可以传字符串（D2 / D3）
+
+这两条**是有意为之**的兼容，不是漏校验 —— 以前只是从没写在 Agent 能看到的地方，
+于是 Agent 会以为「只能传严格布尔 / 只能传数字」，白白多试一轮。
+
+**宽容布尔**（`full` / `enabled` 这类开关）：`true` / `1` / `"true"` / `"yes"` / `"on"` /
+`启用` / `开启` 都算 `true`；`false` / `0` / `"false"` / `"no"` / `"off"` / `停用` / `禁用` /
+`关闭` 都算 `false`（大小写无关，前后空格忽略）。为什么要宽容：MCP 客户端经常把
+`"false"` 当字符串塞进来，而服务端是强类型 serde —— 收到字符串会直接变成 **HTTP 422
+（`text/plain`，连 `error` 字段都没有）**，Agent 最后只看到「HTTP 422」，不知道是类型错了。
+
+**唯一例外是 `uninstall_plugin.confirm`**：只认严格布尔 `true`，`"true"` / `"yes"` / `1`
+一律当「没确认」拒掉，而且一个请求都不发（它是全服务唯一不可撤销的操作，见下面
+「`uninstall_plugin` 的 confirm 与路径守卫」）。
+
+**数字字符串**：`limit` / `offset` 接受数字字符串（`"5"` → `5`、`"200"` → `200`）；
+**非数字（`"abc"`）与小数（`1.5`）报错**，不会静默变成默认值 —— 服务端对 `limit=abc`
+的处理是当成默认值，Agent 会以为「只有这么多字体」。
+
+### `list_curation`：评分 / 收藏 / 标签 / 分组 / 备注（只读）
+
+`rate_font` 能把星打进去，但 1.6.0 之前 **16 个工具里没有任何一个能读回来** ——
+Agent 想确认「刚打的 5 星在不在」，只能再打一次。而 `GET /api/v1/curation` 本来就是只读的，
+所以补了这个工具（第 17 个）。
+
+**先说体积**：`GET /curation` 的原始响应实测 **465,169 B**，体积几乎全在 `notes` 上
+（字族备注，本机 **1992 个键**）—— 比瘦身前的 `list_families`（88KB）还大 5 倍。
+所以默认视图**只给五个计数 + `ratings` + `favorites`**，明细一律留在 `full:true` 后面：
+
+```json
+// 默认（瘦身，真机实测 643 B）
+{ "counts": { "ratings": 1, "favorites": 5, "tags": 4, "collections": 7, "notes": 1992 },
+  "ratings": { "…": 5 },
+  "favorites": ["…"],
+  "slim": true,
+  "note": "已瘦身：counts 是五个计数（…）；ratings 是「字族 → 1~5 星」、favorites 是字族名数组……要看传 full:true。" }
+```
+
+- `ratings` 是「字族 → 1~5 星」、`favorites` 是字族名数组 —— 两个通常都很小，所以**原样给**；
+- 默认视图的字段是**完整这五个**：`{counts, ratings, favorites, slim, note}` —— `slim:true`
+  是「当前是瘦身视图」的标记（跟 `list_fonts` / `list_families` / `list_snapshots` 同一约定）；
+- `counts` 五个键都用 `Object.keys(x).length` / `array.length` 算，**不把任何明细拷进默认视图**
+  （`tags` 数的是「有标签的字族数」，`collections` 数的是分组数，`notes` 数的是有备注的字族数）；
+- `tags` / `collections` / `notes` **明细只在 `full:true` 时返回**：那时是「**原样 + `full:true` + `note`**」，
+  **不塞 `counts`、不塞 `slim`**（`note` 写明「约 465KB，主要是 notes」）；
+- 典型问法：「哪些字体打了 5 星」「我收藏了哪些」「有几个标签 / 分组 / 备注」——
+  用一句话就能答，不必逐族 `list_fonts` 再逐族 `rate_font` 试。
+
+**`rate_font` 写完会回读校验**（D5）：`PUT /curation/rating` 之后立刻 `GET /curation`，
+
+- `stars >= 1` 时要求 `ratings[family] === stars`；
+- `stars === 0` 时要求 `ratings` 里**这个键不存在**（清除评分）；
+- 一致 → `verified:true` + `note`；不一致 → `verified:false` + `warning`，**同时给出实际值与期望值**；
+- 回读要拉整份 465KB（主要是 notes），但**只取 `ratings[family]` 一个值做比较，绝不透传给调用方**
+  —— 这是可接受的内部开销，不能让 465KB 变成返回体；
+- 回读**失败**（只读请求挂了）**不当作写入失败**：`PUT` 已经 200 了，返回 `verified:false` +
+  `note` 说「写入请求已成功，但回读失败」，下一步用 `list_curation` 复核。
+
+### 启停的 `changed` / `skippedFamilies` / `alreadyActive`（D6 / D8）
+
+服务端 `POST /fonts/activate` 只回 `{ok, active, faces, skippedSystem}` —— 全是数字：
+
+- `skippedSystem: 1` 不说是**哪个**字族（系统字体改不动，`deactivatable:false`）；
+- 「启用一个已经启用的字族」和「真的刚启用」返回体一模一样，看不出其实什么都没做。
+
+所以两个启停工具都会先做**预检**（每个字族一次 `GET /fonts?family=<名字>`），再决定：
+
+| 情况 | 返回 |
+|---|---|
+| 请求的字族**全部已是目标状态** | `{ok:true, changed:false, alreadyActive\|alreadyInactive:[…], note:"本来就是启用/停用状态，没有重复操作"}` —— **一个写请求都不发**（测试会断言 `calls` 里没有 POST） |
+| 真有字面被改动（服务端 `faces > 0`） | 照常调用服务端，返回体带 `changed:true` + `alreadyActive` / `alreadyInactive` 名单 + `skippedFamilies`（被跳过的系统字体字族）+ `note` |
+| 发过写请求但**服务端 `faces:0`**（全是系统字体，容器里改不动） | `changed:false` + `skippedFamilies` 点名 + `note:"服务端没有改动任何字面（faces:0，skippedSystem=N）—— 没有任何字面被改动…"` |
+| 预检**失败** | 降级：照原样调用服务端，`note` 说「预检失败，无法点名被跳过的字族」—— **不让预检把用户真正想做的启停搞失败** |
+
+`changed` 的**唯一口径是「真有字面被改动」**（由服务端真值 `data.faces > 0` 决定，不是「发过写请求」）：
+
+- 「启用一个已经启用的字族」→ `changed:false`（预检短路，连 POST 都不发）；
+- 「停用一个纯系统字体」→ 预检发现它不是「已停用」，所以**照常 POST**，但服务端回 `faces:0`，
+  于是 `changed:false` + `skippedFamilies:["Bradley Hand ITC"]` + note 说清「什么都没变」。
+  **别把 `changed:false` 念成「已经停用了」，也别把 `ok:true` 念成「改动了」** —— 这时
+  `faces` 才是「真改动了几个字面」。
+
+> **调用开销**：一次调用会按字族数发 **n 个只读预检请求**（每族一个 `GET /fonts?family=…&limit=200`），
+> 批量 100 个族约 100 个 GET（每个都很小，单族通常只有 1~2 个字面）。这是「点名 / changed 说真话」
+> 的必然代价；预检本身失败只会降级，不会让启停失败。
+
+自洽检查：服务端的 `skippedSystem` 是**字面数**，预检也算了一遍系统字体的字面数；
+两边不一致时 `note` 会写「服务端计数 skippedSystem=N，MCP 预检判定为系统字体的字面 M 个
+（K 个字族）—— 多半是扫描快照旧了，要准确点名请先重扫字体库」。
+
+### 快照名写错时，会告诉你现有哪几份（D4）
+
+`delete_snapshot` / `apply_snapshot` 在快照**不存在**时，服务端只回
+`HTTP 400：没有名为「X」的快照` —— 不说**有哪些**。Agent 只能让用户自己去看，
+或者瞎猜一个名字再试一次（每次都失败）。现在会先 `GET /snapshots`，把名单拼进错误：
+
+```
+没有名为「qa-no-such-snapshot-xyz」的快照，什么都没删；
+现有 fthth / 852（共 2 份）；先 list_snapshots 看名单 —— 名字必须完全一致（别把空格、全角括号、大小写抄错）
+```
+
+- 最多列 10 个名字（再多只是把会话拖长），超出用 `…` 收尾并给 `共 N 份`；
+- 一份都没有时说「当前一份快照都没有」并建议先 `take_snapshot` 建一份全量快照；
+- 名字**在**名单里、失败另有原因（权限 / 磁盘忙）时**原样抛出原始错误**，
+  不会把别的原因说成「快照不存在」；
+- 连名单都读不到时，在原始错误后面补一句「读名单也失败了」，不假装自己知道。
+
+### `take_snapshot` 会覆盖同名快照（D7）
+
+服务端 `POST /snapshots` 是**upsert**：同名再建一次会直接覆盖，`createdAt` 被改写，
+旧的那份连一句招呼都没有 —— 而快照是用户「还原到某个状态」的唯一退路。
+
+现在建之前会先 `GET /snapshots` 查一遍同名：
+
+- 命中 → `overwritten:true` + `previousEntries`（原条目数）+ `previousCreatedAt`（原建立时间，
+  毫秒），`note` 说「已覆盖同名快照（原来那份 N 条，建立于 2026-11-30 14:05）—— 想保留旧的就换个名字」；
+- 没命中 → `overwritten:false`（该字段**恒在**，不会是 `undefined`）；
+- 查同名那次读失败 → 仍然照常建，`overwritten:false`，但 `note` 会写清「查同名的请求失败了，
+  所以 `overwritten:false` 只是没查到，不保证没有覆盖」。
 
 ### `apply_snapshot` 是破坏性操作
 
@@ -303,13 +428,13 @@ HTTP 400：写 E:\…\plugins\FM-ADOBE-FONT__helloooooseff\adobe-font.exe 失败
 | `rate_font.stars` | 整数 `0..5`，缺省直接报错 | 服务端对 `>5` 的处理是**删掉**已有评分还回 200；缺省被当 0 同样是删除 |
 | `rate_font.family` | 必须已存在于库中 | 服务端不查库，给个不存在的名字也会成功，凭空产生幽灵评分 |
 | `license` | 只认 `free / free_commercial / free_personal / paid / unknown`（`free` 是前两类的聚合别名）；`timelimited` 明确拒绝 | 非法值服务端会静默返回空集合，看起来像「这个分类没有字体」；`timelimited` 在服务端根本不存在、恒为空 |
-| `limit` / `offset` | 整数，`limit ≥ 1` 且 `≤ 200`，`offset ≥ 0`（`list_fonts` / `list_families` 同口径） | 服务端会把 `abc` 静默当成默认值 |
+| `limit` / `offset` | 整数，`limit ≥ 1` 且 `≤ 200`，`offset ≥ 0`（`list_fonts` / `list_families` 同口径）；**接受数字字符串**（`"5"` → 5），非数字（`"abc"`）与小数（`1.5`）报错 | 服务端会把 `abc` 静默当成默认值 |
 | `families` / `name` | 非空字符串 / 非空数组 | 空数组过去会发出去，结果毫无意义 |
 | `list_families.query` | 字符串，大小写无关子串匹配；无命中返回 `total:0` + 空数组，**不是**错误 | 整表 4215 条，靠翻页找名字既慢又费上下文 |
 | `set_plugin_enabled.id` | 非空，且必须能在 `GET /plugins` 里查到 | 服务端 `disable` 用 `let _ = …` 吞掉错误，**不存在的 id 也回 `ok:true`**；`enable` 则会甩出内部目录路径 |
-| `enabled` / `full` | 布尔（也接受 `"true"/"false"/1/0`） | 服务端是强类型 serde，字符串 `"false"` 会变成 HTTP 422，连错误字段都没有 |
+| `enabled` / `full` | **宽容布尔**：`true/1/"true"/"yes"/"on"/启用/开启` 与反向都接受 | 服务端是强类型 serde，字符串 `"false"` 会变成 HTTP 422，连错误字段都没有。这条宽容是**有意保留**的，唯一例外见下一行 |
 | `install_plugin.path` | 非空、绝对路径、`.zip` 结尾、是存在的文件 | 服务端把三种错混成一个 HTTP 400，Agent 不知道要改什么 |
-| `uninstall_plugin.confirm` | **只认 JSON 布尔 `true`**（严格全等；`"true"` / `"yes"` / `1` / 缺省 / `false` 全部拒绝且不发请求） | 不可撤销的删除，唯一不能有任何宽容转换的参数。1.3.0 复用 `parseBool` 导致字符串确认也会真删（N1） |
+| `uninstall_plugin.confirm` | **只认 JSON 布尔 `true`**（严格全等；`"true"` / `"yes"` / `1` / 缺省 / `false` 全部拒绝且不发请求）—— **全服务唯一不做宽容转换的参数** | 不可撤销的删除，唯一不能有任何宽容转换的参数。1.3.0 复用 `parseBool` 导致字符串确认也会真删（N1） |
 | `uninstall_plugin` 的 `bundled` | `bundled:true` 一律拒删（早于路径守卫判定） | 内置插件随程序安装，删了升级补不回来（N4） |
 | `uninstall_plugin` 的 `dir` | 非空、绝对、不含 `..`、父目录 basename = `plugins` | 唯一读 `fs.rmSync` 的地方；服务端没有 uninstall 路由，路径只能自己守卫 |
 
@@ -318,7 +443,7 @@ HTTP 400：写 E:\…\plugins\FM-ADOBE-FONT__helloooooseff\adobe-font.exe 失败
 1. **`apply_snapshot` 会给同名重复副本多启用一份**：如果库里存在与已启用字体 PostScript 名相同的副本文件（例如 `54.library\images\*.info\` 里那些），应用快照时这些副本也会被写进注册表，注册表里出现 `(2)` 同名项。根因在服务端 `services/snapshot.rs::apply`（按 PostScript 名判「在不在快照里」，同键的所有副本都算在册）。**在修复前不要把它当成「还原到某个状态」的可靠手段。**
 2. **`list_fonts` 的 `active` 字段可能是旧值**：它来自「最近一次扫描」的内存快照，API 启停字体后不会刷新，要等下次扫描。想确认启停是否生效，看 `activate_fonts` / `deactivate_fonts` 的返回与系统字体列表，别只信 `active`。
 3. `rate_font` 的越界校验只做在 MCP 层：直接用 HTTP 调 `/curation/rating` 传 `stars=6` 仍会删评分。
-4. **`rate_font {stars: 0}` 只清评分，不动收藏**：打分时会自动收进收藏，但清除评分不会撤收藏（服务端行为如此）。「取消收藏」**MCP 未暴露**（服务端有 `PUT /api/v1/curation/favorite`，只是没做成工具 —— 这一轮不加工具，工具数保持 16）。清完想撤收藏，暂时只能去界面里点。
+4. **`rate_font {stars: 0}` 只清评分，不动收藏**：打分时会自动收进收藏，但清除评分不会撤收藏（服务端行为如此）。「取消收藏」**MCP 仍未暴露**（服务端有 `PUT /api/v1/curation/favorite`，只是没做成工具 —— 1.6.0 只加了**只读**的 `list_curation`，工具数 16 → 17，没收任何写能力）。清完想撤收藏，暂时只能去界面里点；想知道还剩哪些收藏，用 `list_curation` 看 `favorites`。
 5. **`uninstall_plugin` 是 MCP 层替服务端「代劳」**：本地 API 只有 `GET /plugins`、`POST /plugins/{id}/enable`、`POST /plugins/install`、`GET /runtimes` 这几条插件路由（`src-tauri/src/api.rs`），**没有 uninstall / remove**。所以卸载 = 先 `set_plugin_enabled{enabled:false}` 再删目录，删完插件中心可能还显示它，重扫后消失；如果服务端以后加了 uninstall 路由，这个工具应改成走服务端。
 6. **`set_plugin_enabled` 的「启用」不是重启**：如果插件是 `enabled: true` 但进程已经退了（`running: false`），再调一次「启用」不会把它拉起来（服务端会回「这个插件已经在运行」），MCP 这边识别到状态一致就直接返回 `changed: false` 并给出提示 —— 真需要重启就先 `enabled: false` 再 `true`。
 7. **服务端错误文案是「翻译」过的**：`call()` 在抛错前会把 `/api/v1/...` 路由换成工具名（`humanizeServerError`）。如果服务端以后加新路由，记得同步 `toolForRoute` 的表，否则那条路由会原样露出来。
