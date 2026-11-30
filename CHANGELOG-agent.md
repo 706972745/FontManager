@@ -2,6 +2,13 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-11-30 · 发版 2.8.7（已装机，未上传 GitHub）
+
+- 五处版本号 2.8.6 → 2.8.7（`package.json` / `tauri.conf.json` / `Cargo.toml` / `Cargo.lock` 的 fontmanager 条目 / `CHANGELOG.md` 新段），README 中英徽章与「What's new」首条同步。
+- 打包命令：`pnpm tauri build --bundles nsis` → `bundle/nsis/FontManager_2.8.7_x64-setup.exe`（9.32 MiB）；静默安装退出码 0，安装目录不变（注册表 `InstallLocation` 恢复），卸载登记 `DisplayVersion 2.8.7`。
+- 装完真机核对：`activate → list_fonts` 读到 `active=true`（N1 修复在发行版里生效）；注册表残留清理 670 → 643（`.info` 的 `(2)` 条目归零）。
+- 门禁：G1 OK / G2 6.36s / G3 573-572-0-1 / G4 11.89s / G5 348 passed / G6 FAIL 0 / G7 on / M1 8 文件 / M2-M3 M6 PASS（M6 放行「仅自身版本行变化」）/ M10 81 行 / M11 92 条 / spec 通过。
+
 ## 2026-11-30 · 修 N1 + N3：启停后读路径立刻读到真值（slow 卡，LB-09 + LB-05）
 
 **做了什么**

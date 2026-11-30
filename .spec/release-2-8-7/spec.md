@@ -1,0 +1,11 @@
+## Feature: 发版 2.8.7 —— 修「应用快照多启同名副本」+ 启停后读路径不刷新 + api.json 开关滞后（含 MCP/本地 API 加固）
+
+- Problem: 2026-11-30 对 2.8.6 做 MCP 全量实测，暴露三个可观察缺陷。① **应用快照会静默改变用户系统字体**：对「刚建的自身快照」执行 `apply_snapshot` 返回 `activated:130`，其中 101 条落在 `字体库\54.library\images\*.info\` 的同名副本上，注册表被写入 `Noto Serif Bold (2) (TrueType)` 这类带 `(2)` 后缀的重复项——同一 PostScript 名的副本本来不该单独注册。② **写入后读不回来**：`activate_fonts` 返回成功、注册表确实写入，紧接着 `list_fonts` 仍报 `active:false`，调用方无法确认结果。③ **`api.json.dangerous` 停在启动时的值**：设置页切换「允许重大操作」不重启服务，文件里的开关字段不更新，客户端据文件判断会误判成「未开启」。另有一批 MCP 层健壮性问题（`stars` 越界会删评分、`fonts_by_license` 只读了 1/3、`list_fonts` 不支持翻页、422 正文被丢弃、缺 `delete_snapshot`）。
+- Success Metrics: 对「当前启用集合」新建的快照立刻 apply → `activated=0 && deactivated=0`（旧版 130）；`activate` 后立刻 `GET /fonts` 读到 `active=true`（旧版 false）；切换危险操作开关后 1 秒内 `api.json.dangerous` 与运行时一致且 `startedAt` 不变；MCP `tools/list` = 11 个工具；`fonts_by_license(unknown)` 覆盖 5391/5391 面（旧版只到 1664 族）。
+- Acceptance Criteria: [ ] 五处版本号一致为 `2.8.7`（`package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` / `src-tauri/Cargo.lock` 的 `fontmanager` 条目 / `CHANGELOG.md` 有 `## [2.8.7]` 段）；[ ] `README.md` 中英两处版本徽章为 `2.8.7`，且中英两处「What's new / 最近更新」首条为 2.8.7；[ ] 三条修复各自有单测钉住（`plan_apply` 7 条 / `refresh_active` 2 条 / `api_json_dangerous_upsert` 1 条）；[ ] `cargo check --locked --all-targets` + `cargo test --lib` 通过；[ ] 装出来的程序 `GET /health.faces` = 6895（真实库，不是空库），且 `activate → list_fonts` 读到 `active=true`；[ ] **unhappy path**：安装包在旧版仍在运行时安装必须给出「请先关闭」而不是静默失败；版本号任一处漏改 → 构建期 chk 报错，**不允许**改门禁去迁就
+- Non-Goals: 不上传 GitHub、不打 tag、不动 `release.yml`、不改公开仓白名单；不改安装器脚本与静默路径；不改快照落盘格式与 API 字段集合；不加/不升级依赖；不改前端界面；不清理那 3 条来源不明的双斜杠注册表项
+- Constraints: 版本号五处必须一致（`release.yml` 有校验，本次虽不上传但保持一致以免下次发版踩坑）；安装包只用 NSIS；不得把 `.zfm-mcp-test/` 证据目录打进包；日志不得记录令牌
+- Evidence: 五处版本号 grep 原始输出 + G1/G2/G3 原始输出 + G4/G5 原始输出 + G6/G7 原始输出 + M1/M2-M3/M6/M10/M11/M15 输出 + `check-spec.sh` EXIT 0 + 真机 `probe.mjs` 的 `active` 断言 + 安装包路径与 `Get-Item` 版本信息 + 安装后 `/health` 与 `/version` 读数
+- 受影响文件：`package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `CHANGELOG.md`, `README.md`, `STATE.md`, `CHANGELOG-agent.md`, `docs/agents/cards/2026-11-30-release-2-8-7.md`, `.spec/release-2-8-7/spec.md`
+- 过期时间：2026-12-30
+- 人签：IIEOzo 2026-11-30
