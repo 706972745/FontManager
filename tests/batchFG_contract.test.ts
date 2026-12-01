@@ -326,10 +326,11 @@ test("G-058：导览键盘用 stopImmediatePropagation 压住速览自己的 Esc
   assert.match(src, /window\.addEventListener\("keydown", onKey, \{ capture: true \}\);/);
 });
 
-test("G-038：en.json 叶子键 1377；本批次引用的键全部存在（含复数后缀）", () => {
+test("G-038：en.json 叶子键 1362；本批次引用的键全部存在（含复数后缀）", () => {
   const keys = new Set(enKeys());
   // 2.9.0 新增 11 个键（hint.deleteSnapshot + 6 个 confirmDestructive.* + Round 2 的 4 个），1366 → 1377
-  assert.equal(keys.size, 1377);
+  // 2.9.1 移除「修复字体注册表重名」：settings.registryRepair* 13 个 + hint.registryRepair* 2 个，1377 → 1362
+  assert.equal(keys.size, 1362);
   const used = [
     "sel.aria",
     "compare.buttonCount",

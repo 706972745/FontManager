@@ -2,6 +2,35 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-12-01 · 2.9.1 移除「修复字体注册表重名」并发版
+
+**来源**：用户 2026-12-01 指令「将这个功能去掉，以后都不需要这个功能了…全面测试最基础最底层的功能…确认没有后按文档发布上传 GitHub，并且 release，版本号为 2.9.1」。
+
+**做了什么**：删掉设置 → 库数据里的「修复字体注册表重名」整条（UI 行 + 两个按钮 + 二次确认状态机），
+后端 `registry_repair` 命令、`plan_repair` / `apply_repair` / `RepairItem` / `RepairReport` / 备份写入一并删除，
+9 个语言包各清 15 个键；`RegCache` 编号压实（2.8.8 的根因修复）保持不动。版本五处升 2.9.1，
+跑 G1–G7 + M1/M2-M3/M6/M10/M11/M15/spec，真机启动/关闭各一轮，双仓发布 + tag。
+
+**涉及文件**：`src/components/SettingsOverlay.tsx`、`src/lib/ipc.ts`、`src/locales/*.json`（9）、`src-tauri/src/lib.rs`、
+`src-tauri/src/registry.rs`、`tests/batchDE_contract.test.ts`、`tests/batchFG_contract.test.ts`、`tests/groupBarMenuAlignment.test.ts`、
+`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`CHANGELOG.md`、`STATE.md`、
+`docs/qa/2.9.1-acceptance.md`、任务卡 `2026-12-01-remove-registry-repair-291`、spec `.spec/remove-registry-repair-291`
+
+**自检**：G1 `OK` · G2 `✓ built in 7.34s` · G3 `1057/1056/0/1` · G4 `Finished`（13/12 warnings，同基线）·
+G5 `360 passed / 0 failed / 16 ignored` · G6 `FAIL 0 · WARN 2` · G7 `on` · M1 通过 23 文件 · M2/M3 `PASS` · M6 `PASS` ·
+M10 81 行 · M11 92 条引用无失效 · M15 slow（S1/S3/S4/S6/S7）· spec 9/9 通过
+
+**踩到的坑（留给下一次）**
+
+1. **debug 版 exe 不走内嵌 `dist`**：`tauri.conf.json` 有 `devUrl`，`cargo build` 出来的 exe 会去连 `localhost:1420`，
+   不起 vite 就直接触发 15 秒兜底（`[splash] 15 秒内主界面没被打开`）。别据此判前端回归——起 `pnpm dev` 再跑，
+   启动页 8.2 秒正常交接。
+2. **pnpm 垫片指向了已删除的 node 版本**（`toolchain/env/bin/pnpm` → `22.22.2-6`，本机已升 `22.23.4-6`）。
+   不改共享工具链，直接用 `node <node 目录>/node_modules/corepack/dist/pnpm.js` 调用即可。
+3. **删功能要连「计数锁」一起改**：`tests/batchFG_contract.test.ts` 里 `en.json` 叶子键写死 1377，删 15 个键后必红；
+   这类断言是给「悄悄丢键」设的防线，删功能时应改数字并写清「为什么少了」，不是删断言。
+
+
 ## 2026-12-01 · 2.9.0 全量测试收口与发版
 
 **来源**：用户 2026-11-30 指令「完整测试各功能与按键、动效、交互、边框、速览；bug 全部修复；上传 GitHub；版本升 2.9.0」，
