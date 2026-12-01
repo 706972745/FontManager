@@ -10,3 +10,14 @@
 # 打包工具里还有一层兜底（tools/build-workshop-panel.mjs 会把 CRLF 归一），
 # 那是给「还没吃到这条规则的老工作区」准备的，不是替代品。
 workshop.html text eol=lf
+
+# 源码与测试统一 LF（2026-12-01）：`core.autocrlf=true` 的机器 checkout 出 CRLF，
+# 而契约测试里有 19 个文件用「多行锚点」直接比 `\n`（如 batchDE 的 E-003/E-008），
+# CRLF 下必然假红；CI 是 LF 所以看不出来，本地却每次切分支后开始红。
+# 后果是「同一份源码，本机红、CI 绿」，最容易被误判成回归。
+*.ts text eol=lf
+*.tsx text eol=lf
+*.css text eol=lf
+*.json text eol=lf
+*.rs text eol=lf
+*.mjs text eol=lf
