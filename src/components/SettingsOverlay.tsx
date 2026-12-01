@@ -1645,9 +1645,13 @@ export function SettingsOverlay() {
                       <div className="settings-allow-list">
                         {(() => {
                           // 通用两类 + 每个插件 + 已经存在的「带名字的客户端」（mcp:claude 这类）
-                          const named = (api.dangerousAllow ?? []).filter(
-                            (id) => id.startsWith("api:") || id.startsWith("mcp:"),
-                          );
+                          // 后端统一以小写落盘，所以这里也先 lowercase 再判断前缀 ——
+                          // 将来若 prefs 里存了大写，具名行也不会整行消失。
+                          const allow = api.dangerousAllow ?? [];
+                          const named = allow.filter((id) => {
+                            const low = id.trim().toLowerCase();
+                            return low.startsWith("api:") || low.startsWith("mcp:");
+                          });
                           return [
                             { id: "api", name: t("settings.apiClientApi") },
                             { id: "mcp", name: t("settings.apiClientMcp") },
@@ -1655,7 +1659,11 @@ export function SettingsOverlay() {
                             ...named.map((id) => ({ id, name: id })),
                           ];
                         })().map((c) => {
-                          const on = (api.dangerousAllow ?? []).includes(c.id);
+                          // 勾选态大小写不敏感：插件 id 常是大写（FM-ADOBE-FONT），prefs 里是小写，
+                          // 直接 includes 会让勾完立刻变回未勾。显示用的 id/name 不做改写。
+                          const on = (api.dangerousAllow ?? []).some(
+                            (x) => x.trim().toLowerCase() === c.id.trim().toLowerCase(),
+                          );
                           return (
                             <label key={c.id} className="settings-allow-item">
                               <input

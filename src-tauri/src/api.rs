@@ -597,7 +597,12 @@ pub fn is_dangerous(perm: &str) -> bool {
 /// 头可以伪造，但它只影响「单独授权」这一层，总开关仍然拦在前面。
 pub fn client_name(scope: &Scope, headers: &axum::http::HeaderMap) -> String {
     if scope.name != "app" {
-        return scope.name.clone();
+        // 插件令牌的名字是 `plugin:<id>`（plugins.rs 签发时写死），而设置页「允许谁做重大操作」
+        // 与 prefs 里存的是裸 id —— 这里必须剥掉前缀，否则 class 会拆成 `plugin`，永远匹配不上。
+        let raw = scope.name.trim();
+        let raw = raw.strip_prefix("plugin:").unwrap_or(raw);
+        // 插件 id 原样大写（`FM-ADOBE-FONT`），判权与存储统一用小写。
+        return raw.to_ascii_lowercase();
     }
     let raw = headers
         .get("x-zfm-client")
@@ -633,12 +638,17 @@ fn normalize_client(raw: &str) -> Option<String> {
 /// - 精确命中：`mcp:claude` 勾了就是它；
 /// - **类级别**：勾了 `mcp` 或 `mcp:*` = 允许所有 MCP（含带名字的），
 ///   这样「好几个 MCP 客户端」默认一个开关全管住，想细分再单独勾名字。
+///
+/// 比较一律大小写不敏感：插件 id 天生大写（`FM-ADOBE-FONT`），prefs 里存的是小写，
+/// 历史 prefs 里还可能留着混合大小写的老值 —— 逐项 `eq_ignore_ascii_case` 把这三代写法兜住。
 fn client_allowed(cfg: &Cfg, who: &str) -> bool {
-    if cfg.allow.contains(who) {
+    let who = who.trim().to_ascii_lowercase();
+    let has = |want: &str| cfg.allow.iter().any(|x| x.eq_ignore_ascii_case(want));
+    if has(&who) {
         return true;
     }
     if let Some((class, _)) = who.split_once(':') {
-        return cfg.allow.contains(class) || cfg.allow.contains(&format!("{class}:*"));
+        return has(class) || has(&format!("{class}:*"));
     }
     false
 }
@@ -3753,6 +3763,88 @@ mod tests {
         cfg3.allow.insert("com.example.p".into());
         assert!(client_allowed(&cfg3, "com.example.p"));
         assert!(!client_allowed(&cfg3, "com.example.q"));
+    }
+
+    /// 插件单项授权曾经完全失效，两层原因叠在一起：
+    /// 1. 插件令牌的 `Scope.name` 是 `plugin:<id>`（见 plugins.rs 签发处），而 prefs 里存的是裸 id
+    ///    —— 不剥前缀，`client_allowed` 会把 class 拆成 `plugin`，怎么都对不上；
+    /// 2. id 原样大写（`FM-ADOBE-FONT`）、prefs 存小写，旧的 `contains` 又区分大小写。
+    ///
+    /// 这条用例照**生产形状**造 Scope，并把 `client_name` → `client_allowed` 串起来断言，
+    /// 而不是只测各自的中间量 —— 上一版就是因为用了生产里不存在的 `Scope{name:"FM-ADOBE-FONT"}`
+    /// 才两处一起绿、线上一起错。
+    #[test]
+    fn client_allowed_is_case_insensitive() {
+        let headers = axum::http::HeaderMap::new();
+
+        // ── 身份侧：生产形状是 `plugin:<id>`，必须剥前缀 + 转小写 ──
+        let plugin = Scope { name: "plugin:FM-ADOBE-FONT".into(), perms: vec!["*".into()] };
+        assert_eq!(
+            client_name(&plugin, &headers),
+            "fm-adobe-font",
+            "`plugin:` 前缀要剥掉，id 要转小写"
+        );
+        // 防御性：万一以后签发处改成裸 id，也不能带着大写走
+        let bare = Scope { name: "FM-ADOBE-FONT".into(), perms: vec!["*".into()] };
+        assert_eq!(client_name(&bare, &headers), "fm-adobe-font", "裸 id 也支持");
+        // 两端空白顺手洗掉
+        let padded = Scope { name: "  plugin:FM-ADOBE-FONT  ".into(), perms: vec!["*".into()] };
+        assert_eq!(client_name(&padded, &headers), "fm-adobe-font", "两端空白也要洗掉");
+
+        // ── 端到端：用户点勾选后真正走的那条链 ──
+        // prefs 里是 `api_set_dangerous_allow` 写进去的小写裸 id
+        let mut allow = Cfg::default();
+        allow.allow.insert("fm-adobe-font".into());
+        let who = client_name(&plugin, &headers);
+        assert!(
+            client_allowed(&allow, &who),
+            "端到端必须放行：allow={:?} / client_name={who}",
+            allow.allow
+        );
+        // 别的插件不能被顺手放行
+        let other = Scope { name: "plugin:FM-OTHER-FONT".into(), perms: vec!["*".into()] };
+        assert!(!client_allowed(&allow, &client_name(&other, &headers)), "别的插件不能跟着放行");
+        // 没勾的插件（allow 里只有 api / mcp）也不行
+        let mut notick = Cfg::default();
+        notick.allow.insert("api".into());
+        notick.allow.insert("mcp".into());
+        assert!(
+            !client_allowed(&notick, &client_name(&plugin, &headers)),
+            "勾了 api / mcp 不该把插件也带过"
+        );
+
+        // ── 判权侧的大小写不敏感（含历史 prefs 里的混合大小写）──
+        assert!(client_allowed(&allow, "FM-ADOBE-FONT"), "大写 who 必须命中");
+        assert!(client_allowed(&allow, "fm-adobe-font"), "小写当然也命中");
+        assert!(client_allowed(&allow, " FM-ADOBE-FONT "), "带空白的 who 也要命中");
+        let mut upper = Cfg::default();
+        upper.allow.insert("FM-ADOBE-FONT".into());
+        assert!(client_allowed(&upper, "fm-adobe-font"), "allow 大写 / who 小写也要命中");
+
+        // ── 类级别：勾 mcp 放行所有 mcp:xxx，且同样大小写不敏感 ──
+        let mut class = Cfg::default();
+        class.allow.insert("mcp".into());
+        assert!(client_allowed(&class, "mcp:claude"), "类级别放行带名字的");
+        assert!(client_allowed(&class, "MCP:Claude"), "类级别比较也不区分大小写");
+        assert!(!client_allowed(&class, "api:backup"), "不能串到另一类");
+
+        // 只单独授权 mcp:claude 时，别的 MCP 客户端不能被带过
+        let mut named = Cfg::default();
+        named.allow.insert("mcp:claude".into());
+        assert!(client_allowed(&named, "mcp:claude"));
+        assert!(!client_allowed(&named, "mcp:other"), "没单独授权的不行");
+        assert!(!client_allowed(&named, "mcp"), "具名授权不等于类级别授权");
+
+        // 通配符写法同样大小写不敏感
+        let mut star = Cfg::default();
+        star.allow.insert("API:*".into());
+        assert!(client_allowed(&star, "api:backup"));
+
+        // allow 为空 → 谁都不放行
+        let empty = Cfg::default();
+        for who in ["api", "mcp", "fm-adobe-font", "mcp:claude"] {
+            assert!(!client_allowed(&empty, who), "allow 为空时 {who} 不该被放行");
+        }
     }
 
     #[test]
