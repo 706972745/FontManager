@@ -206,9 +206,34 @@ fn plan_apply(faces: &[FaceView], snap_keys: &HashSet<String>) -> DiffPlan {
 /// （系统里手工装过的也算启用 —— 只看软件自己的台账会把它们误停用），其它平台是
 /// `state.deactivated` / `state.parked` 的反面。这里只负责取真值和落库，
 /// 差异计算全在纯函数 [`plan_apply`] 里。
-pub fn apply(store: &Store, name: &str) -> Result<ApplyReport, String> {
-    let snap = get(store, name)?;
-    let keys: HashSet<String> = snap.entries.iter().map(|e| e.key.clone()).collect();
+/// 应用模式，与界面右键菜单的两项一一对应：
+/// `switch` = 切换到此（快照外的库内字体**停用**）；`merge` = 合并到当前（**不停用**任何字体）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApplyMode {
+    #[default]
+    Switch,
+    Merge,
+}
+
+/// 纯函数：差异计划按模式收口 —— `merge` 只加不减（不停用任何字体）。
+fn apply_plan(views: &[FaceView], keys: &HashSet<String>, mode: ApplyMode) -> DiffPlan {
+    let mut plan = plan_apply(views, keys);
+    if mode == ApplyMode::Merge {
+        plan.to_deactivate.clear();
+    }
+    plan
+}
+
+/// 取本机字面真值 → 算差异 → 落库 → 出报告。快照与分组共用这一条路径，
+/// 免得「分组应用」和「快照应用」各写一份判定（那正是 2.9.0 修过的那类分叉）。
+fn run_apply(
+    store: &Store,
+    keys: &HashSet<String>,
+    system_keys: &HashSet<String>,
+    label: &str,
+    mode: ApplyMode,
+) -> Result<ApplyReport, String> {
     let faces = super::fonts::snapshot_faces();
     if faces.is_empty() {
         return Err("还没有扫描结果，无法应用快照：先让软件扫一次".into());
@@ -225,7 +250,7 @@ pub fn apply(store: &Store, name: &str) -> Result<ApplyReport, String> {
                 currently_active: crate::activation::is_active(&probe, &state, f),
             })
             .collect();
-        plan_apply(&views, &keys)
+        apply_plan(&views, keys, mode)
     };
     if !plan.to_activate.is_empty() {
         super::fonts::set_paths_active(store, &plan.to_activate, true)?;
@@ -233,24 +258,102 @@ pub fn apply(store: &Store, name: &str) -> Result<ApplyReport, String> {
     if !plan.to_deactivate.is_empty() {
         super::fonts::set_paths_active(store, &plan.to_deactivate, false)?;
     }
-    // 系统字体不在启停流程里，快照里那部分永远「匹配不上」，不该算成缺失
-    let system_keys = snap
-        .entries
-        .iter()
-        .filter(|e| e.system)
-        .map(|e| e.key.clone())
-        .collect::<HashSet<_>>();
     let missing = keys
         .iter()
         .filter(|k| !plan.matched.contains(*k) && !system_keys.contains(*k))
         .count();
     Ok(ApplyReport {
-        snapshot: snap.name,
+        snapshot: label.to_string(),
         activated: plan.to_activate.len(),
         deactivated: plan.to_deactivate.len(),
         missing,
     })
 }
+
+pub fn apply(store: &Store, name: &str) -> Result<ApplyReport, String> {
+    apply_with(store, name, ApplyMode::Switch)
+}
+
+/// 应用快照（可指定 switch / merge）。
+pub fn apply_with(store: &Store, name: &str, mode: ApplyMode) -> Result<ApplyReport, String> {
+    let snap = get(store, name)?;
+    let keys: HashSet<String> = snap.entries.iter().map(|e| e.key.clone()).collect();
+    // 系统字体不在启停流程里，快照里那部分永远「匹配不上」，不该算成缺失
+    let system_keys: HashSet<String> = snap
+        .entries
+        .iter()
+        .filter(|e| e.system)
+        .map(|e| e.key.clone())
+        .collect();
+    run_apply(store, &keys, &system_keys, &snap.name, mode)
+}
+
+/// 像快捷方式一样应用一个**字体分组**：成员按字族 + 字重级成员（`prefs.collectionFaces`）。
+///
+/// 口径必须与界面的 `applyCollection` 一致：只认字族会让「界面上看得到、应用时漏掉」——
+/// 与 2.9.0 修过的那类分叉同源。
+pub fn apply_collection(store: &Store, name: &str, mode: ApplyMode) -> Result<ApplyReport, String> {
+    let (families, face_keys) = {
+        let state = store.0.lock().map_err(|e| e.to_string())?;
+        let fams = state.collections.get(name).cloned().ok_or_else(|| {
+            format!("没有名为「{name}」的分组；先 GET /api/v1/collections 看现有名单")
+        })?;
+        let faces_at: HashSet<String> = state
+            .prefs
+            .get("collectionFaces")
+            .and_then(|v| v.get(name))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        (fams, faces_at)
+    };
+    let faces = super::fonts::snapshot_faces();
+    if faces.is_empty() {
+        return Err("还没有扫描结果，无法应用分组：先让软件扫一次".into());
+    }
+    let fam_set: HashSet<&str> = families.iter().map(|s| s.as_str()).collect();
+    let mut keys: HashSet<String> = HashSet::new();
+    let mut system_keys: HashSet<String> = HashSet::new();
+    for f in &faces {
+        let key = super::fonts::face_key(f);
+        if fam_set.contains(f.family.as_str()) || face_keys.contains(&key) {
+            if matches!(f.source, crate::font_types::FontSource::System) {
+                system_keys.insert(key.clone());
+            }
+            keys.insert(key);
+        }
+    }
+    if keys.is_empty() {
+        return Err(format!(
+            "分组「{name}」里还没有能对上的字体；先在界面里往分组里放几个，或 GET /api/v1/collections 确认成员"
+        ));
+    }
+    run_apply(store, &keys, &system_keys, name, mode)
+}
+
+/// 清空快照里的字体（快照本身保留，名字与创建时间不变）。
+pub fn clear(store: &Store, name: &str) -> Result<Snapshot, String> {
+    let mut state = store.0.lock().map_err(|e| e.to_string())?;
+    let snap = state
+        .snapshot(name)
+        .cloned()
+        .ok_or_else(|| format!("没有名为「{name}」的快照"))?;
+    let cleared = Snapshot {
+        name: snap.name,
+        created_at: snap.created_at,
+        entries: Vec::new(),
+    };
+    state.snapshots.retain(|s| s.name != name);
+    state.save_snapshot(cleared.clone())?;
+    store::save(&state)?;
+    Ok(cleared)
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -267,6 +370,33 @@ mod tests {
 
     fn snap(keys: &[&str]) -> HashSet<String> {
         keys.iter().map(|k| k.to_string()).collect()
+    }
+
+    /// merge 只加不减：同一份差异在 switch 下会停用「不在快照里且当前启用」的字体，
+    /// 在 merge 下必须一条停用都不留 —— 否则插件的「合并到当前」会静默把用户的字体关掉。
+    #[test]
+    fn merge_never_deactivates_anything() {
+        let faces = vec![
+            view("ps:target", "/库/Target.ttf", false, false),
+            view("ps:other", "/库/Other.ttf", false, true),
+        ];
+        let keys = snap(&["ps:target"]);
+
+        let switched = apply_plan(&faces, &keys, ApplyMode::Switch);
+        assert_eq!(switched.to_activate, vec!["/库/Target.ttf".to_string()]);
+        assert_eq!(switched.to_deactivate, vec!["/库/Other.ttf".to_string()]);
+
+        let merged = apply_plan(&faces, &keys, ApplyMode::Merge);
+        assert_eq!(merged.to_activate, vec!["/库/Target.ttf".to_string()]);
+        assert!(merged.to_deactivate.is_empty(), "merge 不许停用任何字体");
+    }
+
+    /// 模式解析：只认小写 switch / merge，写错要当场报错而不是悄悄按 switch 处理。
+    #[test]
+    fn apply_mode_parses_strictly() {
+        assert_eq!(serde_json::from_str::<ApplyMode>("\"switch\"").unwrap(), ApplyMode::Switch);
+        assert_eq!(serde_json::from_str::<ApplyMode>("\"merge\"").unwrap(), ApplyMode::Merge);
+        assert!(serde_json::from_str::<ApplyMode>("\"SWITCH\"").is_err());
     }
 
     /// 真实故障的复现：同一个 PostScript 名的三份副本，其中一份正常启用着。

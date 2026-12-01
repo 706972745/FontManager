@@ -455,6 +455,10 @@ PUT  /api/v1/curation/collection  { "name": "分组名", "families": ["族1", "�
 | `/snapshots` | GET | `read:snapshot` | — |
 | `/snapshots`、`/snapshots/{name}` | POST / DELETE | `write:snapshot` | ✅ |
 | `/snapshots/{name}/apply` | POST | `write:snapshot` | ✅ |
+| `/snapshots/{name}` | GET | `read:snapshot` | — |
+| `/snapshots/{name}/clear` | POST | `write:snapshot` | ✅ |
+| `/collections/{name}/apply` | POST | `write:fonts` | ✅ |
+| `/tags/{name}/fonts` | DELETE | `write:curation` | — |
 | `/curation` | GET | `read:curation` | — |
 | `/curation/{rating,favorite,tags,note,collection}` | PUT | `write:curation` | — |
 | `/online/catalogue`、`/online/families/{id}`、`/online/hosts` | GET | `read:online` | — |
@@ -664,6 +668,7 @@ GET    /collections          → { collections: { 分组名: [字族…] } }
 POST   /collections          { "name": "项目 A", "families": ["族1", "族2"] }
 PUT    /collections/{name}   { "families": ["族1"], "name": "新分组名" }
 DELETE /collections/{name}
+POST   /collections/{name}/apply  { "mode": "switch" | "merge" }   ← 右键菜单「切换 / 合并」
 ```
 
 - 标签颜色只认语义键（`gray` / `red` / `orange` / `amber` / `green` / `teal` / `blue` /
@@ -792,9 +797,10 @@ POST /export/cancel → { ok, cancelled }     取消正在跑的整库打包
 | `write:update` | **下载 / 静默安装更新**（install 会让程序退出） | `POST /update/download`、`/update/install` |
 | `open:external` | 用系统程序打开**数据根 / 字体库内**的路径或 http(s) URL | `POST /system/open` |
 | `read:snapshot` | 看方案快照列表 | `GET /snapshots` |
-| `write:snapshot` | 建 / 删 / 应用快照 | `POST /snapshots`、`DELETE /snapshots/{name}`、`POST /snapshots/{name}/apply` |
+| `write:snapshot` | 建 / 删 / 应用 / 清空快照 | `POST /snapshots`、`DELETE /snapshots/{name}`、`POST /snapshots/{name}/apply`（`mode=switch\|merge`）、`POST /snapshots/{name}/clear` |
+| `read:snapshot`（读单个） | 导出 / 复制一份快照的完整条目 | `GET /snapshots/{name}` |
 | `read:curation` | 读标签 / 备注 / 评分 / 收藏 / 标签分组 / 字体分组 | `GET /curation`、`/tags`、`/tag-groups`、`/collections` |
-| `write:curation` | 改上面这些 | `PUT /curation/{note,rating,favorite,tags}`、`PUT / DELETE /tags/{name}`、`POST / PUT / DELETE /tag-groups[/{name}]`、`POST / PUT / DELETE /collections[/{name}]` |
+| `write:curation` | 改上面这些 | `PUT /curation/{note,rating,favorite,tags}`、`PUT / DELETE /tags/{name}`、`DELETE /tags/{name}/fonts`（只摘关联、标签保留）、`POST / PUT / DELETE /tag-groups[/{name}]`、`POST / PUT / DELETE /collections[/{name}]` |
 | `export` | 打包导出、单文件导出、导出进度、取消 | `POST /export/pack`、`/export/fonts`、`/export/folder`、`/export/cancel`、`GET /jobs/{id}` |
 | `import` | 导入字体包 | `POST /import` |
 | `write:apply` | **把字体套用到 Photoshop / Illustrator / CorelDRAW**（会去驱动别人的软件） | `POST /fonts/apply` |

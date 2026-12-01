@@ -116,6 +116,31 @@ All notable changes to FontManager are documented here. The format follows
 
 ## [未发布]
 
+### 新增（待发 · 本地 API 补齐右键菜单动作）
+
+- **分组「切换 / 合并」有接口了**：`POST /api/v1/collections/{name}/apply`，
+  `mode=switch` 切换（停用分组外的库内字体）、`merge` 合并（不停用任何字体）。
+  权限按 `write:fonts` 算并走「重大操作」两道闸 —— 它动的是系统字体启用状态。
+- **快照补齐三个动作**：`GET /api/v1/snapshots/{name}`（读完整条目，导出/复制用）、
+  `POST /api/v1/snapshots/{name}/apply` 现在接受 `{"mode":"switch"|"merge"}`（不带 body 仍是 switch，
+  老调用方行为不变）、`POST /api/v1/snapshots/{name}/clear`（清空条目、保留快照）。
+- **标签可「只摘关联」**：`DELETE /api/v1/tags/{name}/fonts` 从所有字体移除该标签，
+  标签定义、颜色、分组保留 —— 与整删标签的 `DELETE /tags/{name}` 分开。
+- **重大操作 403 的说明补全**：用主令牌（`data/api.json`）调用时，身份会被算成 `api`，
+  「按插件 ID 勾选」永远不命中。报错现在直接点明这一点，并提示插件应使用启动握手下发的
+  `apiToken`，不再让人对着「明明勾了却 403」反复重勾。
+
+### 修复（待发）
+
+- 插件中心：**插件列表与详情弹窗都能滚了**。列表的 `.ws-grid` 缺 `min-height: 0`，
+  插件一多就被外层 `overflow: hidden` 裁掉、滚轮无处可滚；详情弹窗原来整块裁切，
+  长插件的「下载 / 卸载」按钮被顶到可视区外。现在头尾固定、中间区域滚动，
+  滚动条沿用主程序那套发丝线（指针靠近变粗），面板 1.5.2 已发布。
+
+- 面板上传页：勾选写类权限（`write:*` / `import`）时补一行提示 —— 装好不等于能改，
+  还要在 设置 → 本地 API →「允许谁做重大操作」里按插件单独授权，否则插件拿到 403。
+  新增 `DANGEROUS_PERMS` 清单，与 `api.rs` 由测试钉死同步。
+
 > MCP 服务器脚本（`mcp/index.mjs`，1.3.0 → 1.6.0）。它**不随安装包分发**，也不进 `v2.8.7` tag ——
 > 用 MCP 的话取仓库里的这份文件即可；安装包本身仍是 2.8.7。
 

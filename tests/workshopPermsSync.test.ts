@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { PERMS } from "../src/workshop/upload.ts";
+import { DANGEROUS_PERMS, PERMS } from "../src/workshop/upload.ts";
 
 /**
  * 上传页的权限白名单必须与主程序 `api.rs` 的 `PERMS` 完全一致。
@@ -26,10 +26,26 @@ function apiPerms(): string[] {
   return [...body.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 }
 
+function apiDangerous(): string[] {
+  const start = API_RS.indexOf("pub const DANGEROUS_PERMS: &[&str] = &[");
+  assert.ok(start > 0, "api.rs 里找不到 DANGEROUS_PERMS 定义");
+  const end = API_RS.indexOf("];", start);
+  assert.ok(end > start, "DANGEROUS_PERMS 定义没有以 `];` 收尾");
+  return [...API_RS.slice(start, end).matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+}
+
 test("面板 PERMS 与 api.rs 的 PERMS 一字不差（含顺序）", () => {
   const api = apiPerms();
   assert.ok(api.length >= 25, `api.rs PERMS 只剩 ${api.length} 项？先确认解析没跑偏`);
   assert.deepEqual([...PERMS], api, "面板上传页的权限白名单漂了：按 api.rs 补齐（顺序也要一致）");
+});
+
+test("面板的「重大操作」清单与 api.rs 的 DANGEROUS_PERMS 一致", () => {
+  assert.deepEqual(
+    [...DANGEROUS_PERMS],
+    apiDangerous(),
+    "上传页提示「哪些权限装好还要单独授权」依赖这份清单，漂了就会误导用户",
+  );
 });
 
 test("每个权限在 9 份面板字典里都有说明文案", () => {
