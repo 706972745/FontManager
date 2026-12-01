@@ -5,7 +5,7 @@ import { open as openFileDialog, save as saveFileDialog } from "@tauri-apps/plug
 import { openContextMenu, useContextMenuOpen, type MenuItem } from "../design/primitives/ContextMenu";
 import { spring, springSnappy, springSoft, staggerDelay } from "../design/springs";
 import { INTRO_OFF, useIntro } from "../lib/useIntro";
-import { familiesFor, isSystemFamily, useFontStore, type Family, type Nav } from "../state/fontStore";
+import { SNAPSHOT_LIMIT, familiesFor, isSystemFamily, useFontStore, type Family, type Nav } from "../state/fontStore";
 import { faceKey } from "../lib/snapshotKey";
 import { sortContainers } from "../lib/faceContainers";
 import { countKnown, navCountText } from "../lib/seedOverrides";
@@ -74,6 +74,9 @@ function NavRow({
   return (
     <motion.button
       className={`nav-row ${active ? "nav-active" : ""}`}
+      // L-02/C-002：当前页在无障碍树上必须有「当前」语义 —— 以前只有 `nav-active`
+      // 这个视觉类，读屏软件读不出「你正停在哪一栏」。
+      aria-current={active ? "page" : undefined}
       // 给全局 Delete 用：焦点停在这一行时才知道要删哪个分组/快照。
       // NavRow 是原生 button，点击和 Tab 都会让它成为 activeElement，
       // 所以 App.tsx 用 closest("[data-nav-kind]") 就能定位，不需要额外的焦点状态。
@@ -309,11 +312,12 @@ export function Sidebar() {
   const applyCollection = useFontStore((s) => s.applyCollection);
   /** 跑批期间禁用菜单里的切换 / 合并：两套批次会抢同一个进度条和取消标志 */
   const applying = useFontStore((s) => s.applyBusy);
-  const deleteSnapshot = useFontStore((s) => s.deleteSnapshot);
   const renameSnapshot = useFontStore((s) => s.renameSnapshot);
   const applySnapshot = useFontStore((s) => s.applySnapshot);
   // DEF-2：清空快照走确认入口（空快照静默返回）
   const requestClearSnapshot = useFontStore((s) => s.requestClearSnapshot);
+  // L-01：删除快照同样走确认入口（底层 deleteSnapshot 只由确认分支调用）
+  const requestDeleteSnapshot = useFontStore((s) => s.requestDeleteSnapshot);
   const exportSnapshot = useFontStore((s) => s.exportSnapshot);
   const importSnapshots = useFontStore((s) => s.importSnapshots);
   const pendingSnapshotFor = useFontStore((s) => s.pendingSnapshotFor);
@@ -446,6 +450,11 @@ export function Sidebar() {
   );
   const snapshotNames = sortContainers(snapshots.map((sn) => sn.name));
   const snapshotByName = new Map(snapshots.map((sn) => [sn.name, sn] as const));
+  /**
+   * 快照上限（C-021）：2.8.9 只有提交时才判（`createSnapshot` 里比 `SNAPSHOT_LIMIT`），
+   * 用户得先输完名字回车才被拒。入口就直接锁掉，别再让人白输一遍。
+   */
+  const snapshotLimitReached = snapshotNames.length >= SNAPSHOT_LIMIT;
 
   /**
    * 分组里「算成员」的字族（导出字体清单用）：
@@ -686,8 +695,13 @@ export function Sidebar() {
             </motion.button>
             <motion.button
               data-hint="hint.newSnapshot"
+              // C-021：到上限后按钮直接锁住，并在悬停气泡里说明原因（复用提交侧的文案，
+              // 两处口径一致）。空态提示行（下面的 sidebar-hint）不受影响：那时没有快照，
+              // 上限判据必然为假。
+              data-hint-text={snapshotLimitReached ? t("toast.snapshotLimitReached") : undefined}
               className="sidebar-add"
               aria-label={t("side.newSnapshot")}
+              disabled={snapshotLimitReached}
               onClick={() => setCreatingSnapshot(true)}
               whileTap={{ scale: 0.94, transition: springSnappy }}
             >
@@ -748,7 +762,8 @@ export function Sidebar() {
                     {
                       label: translate("menu.deleteSnapshot"),
                       danger: true,
-                      action: () => void deleteSnapshot(name),
+                      // L-01：真删之前过确认框（与操作条末位按钮、Delete 键同一个入口）
+                      action: () => requestDeleteSnapshot(name),
                     },
                   ])
                 }

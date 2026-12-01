@@ -181,12 +181,16 @@ const ListRow = memo(function ListRow({
           else handlePick("single");
           return;
         }
+        // L-10 / X-010：Space 与**卡片视图**对齐 —— 那一行是「启停这个字体」。
+        // 2.8.9 在行内把 Space 吃成「选中」并 `stopPropagation`，于是同一个键在两种
+        // 视图里干两件事（列表里按 Space 只会换选中，字体纹丝不动）。
+        // 现在行内只在**挑字模式**（对比）下消费它，其余一律放行给 App 的全局 Space。
         if (e.key !== " ") return;
+        const st = useFontStore.getState();
+        if (!st.comparePicking) return;
         e.preventDefault();
         e.stopPropagation();
-        const st = useFontStore.getState();
-        if (st.comparePicking) st.togglePick(fam.name);
-        else onSelect(fam.name, e.shiftKey ? "range" : "single", st.visibleOrder);
+        st.togglePick(fam.name);
       }}
       onContextMenu={(e) => openContextMenu(e, buildFamilyMenu(fam))}
     >

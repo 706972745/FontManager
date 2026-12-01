@@ -355,6 +355,9 @@ export function OnlineView() {
             <button
               key={c}
               className={`online-chip${category === c ? " online-chip-on" : ""}`}
+              // G-005：分类 chip 是**可切换的筛选**，必须和来源 / 子集 chip 同一口径
+              // 报出按下态 —— 之前只有 `online-chip-on` 这个视觉类，读屏读不出「筛选中」。
+              aria-pressed={category === c}
               onClick={() => setCategory(category === c ? null : c)}
             >
               {t(catKey(c))}
@@ -366,6 +369,7 @@ export function OnlineView() {
             <button
               key={l}
               className={`online-chip${license === l ? " online-chip-on" : ""}`}
+              aria-pressed={license === l}
               onClick={() => setLicense(license === l ? null : l)}
               data-hint-text={l}
             >

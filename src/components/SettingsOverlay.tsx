@@ -948,8 +948,9 @@ export function SettingsOverlay() {
    * 「修复」按钮的二次确认。
    *
    * 为什么不复用 `DestructiveConfirmDialog`：那个确认框由 store 的
-   * `pendingDestructive` 驱动，且只认「删分组 / 清快照」两种 kind；
-   * 这次要确认的不是容器删除，为它扩一套 kind 会牵动 DEF-1 / DEF-2 的确认链路。
+   * `pendingDestructive` 驱动，语义是「容器 / 回收站里的删除」（2.9.0 起有五种 kind：
+   * 删分组、清快照、删快照、清空回收站、永久删除单条）；
+   * 这次要确认的不是容器删除，为它扩一套 kind 会牵动那五条确认链路。
    * 这里用「第一次点只武装按钮 + toast 说明后果、第二次点才真跑」的做法，
    * 8 秒内没有第二次点击就自动复位，避免按钮一直停在「确认修复」被顺手误点。
    */
@@ -1062,7 +1063,17 @@ export function SettingsOverlay() {
       const key = group.dataset.section as SettingsSection;
       for (const row of Array.from(group.querySelectorAll<HTMLElement>(".settings-row"))) {
         const label = (row.querySelector(".settings-label")?.textContent ?? "").trim();
-        if (!label || !label.toLowerCase().includes(needle)) continue;
+        if (!label) continue;
+        /**
+         * L-20 / X-020：行内**按钮上的字**也是用户看到的设置项名字。
+         * 以前只拿 `.settings-label` 做索引，于是「去重」「清理注册表」这类
+         * 只写在按钮上、没有独立 label 的行搜不到 —— 用户照着屏幕上的字打，
+         * 结果一条命中都没有。按钮文案一起进索引；跳转仍按 label 定位（下面 jumpToRow）。
+         */
+        const rowText = [label, ...Array.from(row.querySelectorAll("button")).map((b) => b.textContent ?? "")]
+          .join(" ")
+          .toLowerCase();
+        if (!rowText.includes(needle)) continue;
         const id = `${key}|${label}`;
         if (seen.has(id)) continue;
         seen.add(id);
@@ -1149,6 +1160,9 @@ export function SettingsOverlay() {
                     <button
                       key={item.key}
                       className={`set-nav-row ${section === item.key && !needle ? "sel" : ""}`}
+                      /* E-008：当前分区带「当前页」语义。这是页面级导航，
+                         所以用 `aria-current` 而不是 `aria-checked`（后者是单选语义）。 */
+                      aria-current={section === item.key && !needle ? "page" : undefined}
                       onClick={() => {
                         setSettingQuery("");
                         setSection(item.key);

@@ -91,6 +91,10 @@ export function CollectionBar({ name }: { name: string }) {
       <button
         className="snapshot-btn"
         data-hint="hint.collExport"
+        // F-061：空分组没有可导出的字体，点下去只会弹一个空文件 —— 直接锁住，
+        // 并用悬停气泡说明原因（复用 coll.count 的 0 值口径，不新造文案）
+        data-hint-text={members.length === 0 ? t("coll.count", { count: 0 }) : undefined}
+        disabled={members.length === 0}
         onClick={() => void exportFontList(members, name)}
       >
         <Download size={13} strokeWidth={1.5} />

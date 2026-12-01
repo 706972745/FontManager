@@ -955,6 +955,23 @@ export default function App() {
         e.preventDefault();
         void st.toggleFavorite(st.selectedFamily);
       }
+      /**
+       * L-03 / X-003：T = 跳到详情面板的标签输入框。
+       *
+       * 侧栏标签空态从 2.3.0 起就写着「选中字体后按 T 打标签」，但全局键盘
+       * 从来没有 T 分支 —— 提示在说谎。这里补上实现而不是改文案：标签是高频动作，
+       * 一个字母直达输入框比「先去点输入框」省一次鼠标。
+       *
+       * 取不到输入框（样张视图不渲染详情面板）就静默放弃：那里本来就没有标签可打。
+       */
+      if ((e.key === "t" || e.key === "T") && !inField && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const st = useFontStore.getState();
+        if (st.compare || st.settingsOpen || st.helpOpen || !st.selectedFamily) return;
+        const tagInput = document.getElementById("detail-tag-input");
+        if (!tagInput) return;
+        e.preventDefault();
+        tagInput.focus();
+      }
       if ((e.key === "Delete" || e.key === "Del") && !inField) {
         const st = useFontStore.getState();
         // 回收站 / 关于 / 在线栏目没有「字族浏览」上下文：这里的 Delete 一律不碰字库，
@@ -1008,7 +1025,8 @@ export default function App() {
         }
         if (kind === "snapshot") {
           e.preventDefault();
-          void st.deleteSnapshot(container);
+          // L-01：与右键菜单 / 操作条同一个入口 —— 真删之前先弹确认
+          st.requestDeleteSnapshot(container);
         }
       }
 
@@ -1088,8 +1106,9 @@ export default function App() {
           <Sidebar />
           <div className="app-main">
             {/* 在线面板自带搜索与筛选：主工具栏（字号 / 排序 / 对比 / 视图切换）在那里
-                全是死控件，留着只会让人以为坏了 */}
-            {nav.kind !== "online" && <TopBar />}
+                全是死控件，留着只会让人以为坏了。「关于」页同样没有字库上下文
+                （C-043）：排序 / 筛选 / 对比在那一页点了没有任何效果，一并收掉。 */}
+            {nav.kind !== "online" && nav.kind !== "about" && <TopBar />}
             <main className="app-content">
               <MainContent />
             </main>

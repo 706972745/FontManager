@@ -1730,8 +1730,8 @@ h2.detail-title.copy-name {
   cursor: pointer;
   border-bottom: 1px dashed transparent;
   transition:
-    color 120ms ease,
-    border-color 120ms ease;
+    color var(--t-micro) ease,
+    border-color var(--t-micro) ease;
 }
 .license-file-link:hover {
   color: var(--text-primary);
@@ -8336,6 +8336,18 @@ body.ui-fade-out .app-frame {
   color: var(--ui-fg);
   border-bottom: 1px solid var(--ui-line);
   background: transparent;
+}
+/* 表头与数据列必须同侧对齐（2.9.0 真机截图）：`.list-row` 的格式 / 大小 / 状态三列
+   是右对齐的（见下面 `.list-row .col-*` 与 `.col-status` 规则），表头却沿用默认左对齐，
+   实机上「格式」列离数据差出约 60px，读起来像两套表。列宽相同，只补对齐方式。 */
+.list-header .col-styles,
+.list-header .col-format,
+.list-header .col-size {
+  text-align: right;
+}
+.list-header .col-status {
+  display: flex;
+  justify-content: flex-end;
 }
 .list-row:hover {
   background: var(--ui-hover);

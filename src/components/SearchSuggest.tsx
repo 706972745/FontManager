@@ -50,6 +50,20 @@ export type Suggestion = {
 
 const LIMIT_PER_KIND = { plugin: 6, tag: 6, collection: 6, snapshot: 6, family: 6 } as const;
 
+/**
+ * 标签建议的匹配口径（L-05 / X-005）。
+ *
+ * 自动标签的内部 id 是 `cn:song` 这种「维度:取值」，落盘与筛选用它；用户看到的
+ * 却是本地化显示名「宋体」。2.8.9 只拿内部 id 去比，于是「搜『宋体』搜不到任何标签」
+ * —— 用户看到的字和能搜的字是两套，这是最典型的「搜了等于没搜」。
+ *
+ * 所以两个口径**任一命中**即算：`song` 命中 id，`宋体` 命中显示名。
+ * 抽成导出函数是为了能被单测直接覆盖（纯字符串逻辑，不碰 React）。
+ */
+export function tagSuggestHit(raw: string, label: string, q: string): boolean {
+  return raw.toLowerCase().includes(q) || label.toLowerCase().includes(q);
+}
+
 export function SearchSuggest({
   query,
   onPick,
@@ -157,7 +171,7 @@ export function SearchSuggest({
     n = 0;
     for (const [tag, count] of tagIndex) {
       if (n >= LIMIT_PER_KIND.tag) break;
-      if (!tag.toLowerCase().includes(q)) continue;
+      if (!tagSuggestHit(tag, tagLabel(tag, t), q)) continue;
       out.push({ kind: "tag", key: `tag:${tag}`, label: tagLabel(tag, t), meta: String(count) });
       n++;
     }

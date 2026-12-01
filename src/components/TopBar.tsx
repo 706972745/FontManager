@@ -992,6 +992,9 @@ export function TopBar() {
               inSpecimen ? setSpecimenSizeIndex(Number(e.target.value)) : setSizeIndex(Number(e.target.value))
             }
             aria-label={t("top.sizeAria")}
+            /* C-056：滑条的值域是档位下标（0–7），读屏念出来是「4」这种数字；
+               用户真正关心的是 px。`aria-valuetext` 让读屏念「32px」。 */
+            aria-valuetext={`${SIZES[shownSizeIndex]}px`}
           />
           <span className="size-value tabular">{SIZES[shownSizeIndex]}</span>
         </div>
