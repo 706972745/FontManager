@@ -40,8 +40,17 @@ const MAX_DETAIL = 1000;
  */
 export const MAX_NAME = 25;
 
-/** 主程序 `api.rs` 的 PERMS —— 名单外的名字运行时会被静默丢弃 */
+/**
+ * 主程序 `api.rs` 的 `PERMS` —— 名单外的名字运行时会被静默丢弃（插件报 403 还找不到原因）。
+ *
+ * **这份清单必须与 `src-tauri/src/api.rs` 的 `PERMS` 一字不差、顺序也一并对齐**：
+ * `tests/workshopPermsSync.test.ts` 会去解析 api.rs 原文直接比对，漂了就红。
+ * 2026-12-01 之前它就是漂的：2.5 起 api.rs 加了字体库 / 回收站 / 在线库 / 设置 / 插件 /
+ * 运行时 / 更新 / open:external 共 15 项，面板只认旧的 10 项，于是「明明能用的权限」
+ * 在上传页被判成「权限名不认识」，插件传不上去。
+ */
 export const PERMS = [
+  // ── 字体与整理（1.9.x）──
   "read:fonts",
   "write:fonts",
   "read:snapshot",
@@ -52,6 +61,23 @@ export const PERMS = [
   "import",
   "write:apply",
   "read:apps",
+  // ── 2.5 起：字体库 / 回收站 / 在线库 / 设置 / 插件 / 运行时 / 更新 ──
+  "read:library",
+  "write:library",
+  "read:trash",
+  "write:trash",
+  "read:online",
+  "write:online",
+  "read:settings",
+  "write:settings",
+  "read:plugins",
+  "write:plugins",
+  "read:runtimes",
+  "write:runtimes",
+  "read:update",
+  "write:update",
+  // 用系统默认程序打开「数据根 / 字体库内」的路径或 http(s) 链接
+  "open:external",
 ] as const;
 
 /**

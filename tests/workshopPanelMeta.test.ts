@@ -31,17 +31,17 @@ const read = (p: string) => readFileSync(new URL(p, root), "utf8");
 
 /** 一小段「像 zip」的字节：内容不重要，重要的是数字对得上 */
 const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x11, 0x22, 0x33]);
-const CURRENT = { version: "1.4.7", sha256: "old", size: 1 };
+const CURRENT = { version: "1.4.9", sha256: "old", size: 1 };
 
 test("sha256 与 size 由字节现算，传进来的 sha 一律无效", () => {
-  const out = buildMeta({ version: "1.4.8", zipBytes: ZIP, current: CURRENT });
+  const out = buildMeta({ version: "1.5.0", zipBytes: ZIP, current: CURRENT });
   assert.equal(out.ok, true);
-  assert.equal(out.meta.version, "1.4.8");
+  assert.equal(out.meta.version, "1.5.0");
   assert.equal(out.meta.size, ZIP.length, "size 必须是真实字节数");
   assert.equal(out.meta.sha256, sha256Hex(ZIP), "sha256 必须与 sha256sum 同口径");
 
   // 同一份字节算两次必须一样（发布要可复现）
-  const again = buildMeta({ version: "1.4.8", zipBytes: ZIP, current: CURRENT });
+  const again = buildMeta({ version: "1.5.0", zipBytes: ZIP, current: CURRENT });
   assert.deepEqual(again.meta, out.meta);
 
   // 换一个字节就变
@@ -50,7 +50,7 @@ test("sha256 与 size 由字节现算，传进来的 sha 一律无效", () => {
 
   // 关键：函数签名里没有「外部传 sha」的口子，塞进来也不生效
   const injected = buildMeta({
-    version: "1.4.8",
+    version: "1.5.0",
     zipBytes: ZIP,
     current: CURRENT,
     sha256: "deadbeef",
@@ -59,27 +59,28 @@ test("sha256 与 size 由字节现算，传进来的 sha 一律无效", () => {
   assert.equal(injected.meta.sha256, out.meta.sha256, "外部传 sha 必须被忽略");
   assert.equal(injected.meta.size, ZIP.length, "外部传 size 必须被忽略");
 
-  assert.equal(buildMeta({ version: "1.4.8", zipBytes: Buffer.alloc(0), current: CURRENT }).reason, "no-bytes");
+  assert.equal(buildMeta({ version: "1.5.0", zipBytes: Buffer.alloc(0), current: CURRENT }).reason, "no-bytes");
 });
 
 test("版本号必须严格递增：等于历史最大值也拒", () => {
   const at = (version: string, current: { version: string } = CURRENT) =>
     buildMeta({ version, zipBytes: ZIP, current });
 
-  // 1.4.7 = 历史已发布的最大值（1.4.6 发过又被回退），再发一次会让那批机器永远收不到更新
-  for (const bad of ["1.4.7", "1.4.6", "1.4.5", "1.0.0", "0.9.9"]) {
-    assert.equal(at(bad).reason, "not-increasing", `${bad} 不大于 1.4.7，必须拒`);
+  // 1.4.9 = 线上实际已发布的最大值（1.4.6 发过又被回退，1.4.9 是当前线上版），
+  // 再发一次等于的那版，装过它的机器永远收不到更新
+  for (const bad of ["1.4.9", "1.4.8", "1.4.6", "1.0.0", "0.9.9"]) {
+    assert.equal(at(bad).reason, "not-increasing", `${bad} 不大于 1.4.9，必须拒`);
     assert.equal(at(bad).ok, false);
   }
-  assert.equal(at("1.4.8").ok, true);
+  assert.equal(at("1.5.0").ok, true);
   assert.equal(at("2.0.0").ok, true);
 
   // 格式闸门与「读不到基线」都 fail closed
   assert.equal(at("1.4").reason, "version-format");
-  assert.equal(at("v1.4.7").reason, "version-format");
-  assert.equal(at("1.4.7-beta").reason, "version-format");
-  assert.equal(buildMeta({ version: "1.4.7", zipBytes: ZIP, current: null }).reason, "no-current");
-  assert.equal(buildMeta({ version: "1.4.7", zipBytes: ZIP, current: { version: "" } }).reason, "no-current");
+  assert.equal(at("v1.5.0").reason, "version-format");
+  assert.equal(at("1.5.0-beta").reason, "version-format");
+  assert.equal(buildMeta({ version: "1.5.0", zipBytes: ZIP, current: null }).reason, "no-current");
+  assert.equal(buildMeta({ version: "1.5.0", zipBytes: ZIP, current: { version: "" } }).reason, "no-current");
 
   // 比较函数本身（补零口径：1.10.0 > 1.9.9，不能按字符串比）
   assert.equal(compareVersions("1.10.0", "1.9.9"), 1);
@@ -116,14 +117,14 @@ test("基线比历史最高还旧时，历史最高仍是硬下限（否则会�
   const stale = { version: "1.4.1", sha256: "old", size: 1 };
 
   const out = buildMeta({ version: "1.4.2", zipBytes: ZIP, current: stale });
-  assert.equal(out.ok, false, "1.4.2 必须被拒：装过 1.4.6 的机器永远收不到它");
+  assert.equal(out.ok, false, "1.4.2 必须被拒：装过 1.4.9 的机器永远收不到它");
   assert.equal(out.reason, "not-increasing");
-  assert.match(out.detail, /1\.4\.7/, "拒绝理由要点明是「历史最高 1.4.7」拦下的");
+  assert.match(out.detail, /1\.4\.9/, "拒绝理由要点明是「历史最高 1.4.9」拦下的");
   assert.match(out.detail, /1\.4\.1/, "同时给出基线，别让人误以为基线才是拦它的那一侧");
   assert.match(out.detail, /历史最高已发布版本/, "要说清拦截方");
 
-  // 同一份旧基线下，1.4.8 仍可正常发布
-  assert.equal(buildMeta({ version: "1.4.8", zipBytes: ZIP, current: stale }).ok, true);
+  // 同一份旧基线下，1.5.0 仍可正常发布
+  assert.equal(buildMeta({ version: "1.5.0", zipBytes: ZIP, current: stale }).ok, true);
 
   // 基线比历史最高新时以基线为准（不能倒退）
   const ahead = { version: "2.0.0", sha256: "old", size: 1 };
