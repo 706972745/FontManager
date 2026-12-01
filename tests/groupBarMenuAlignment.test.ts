@@ -120,25 +120,6 @@ test("分组右键菜单补齐切换 / 合并 / 导出，且顺序照约定", ()
   }
 });
 
-test("修复注册表的两条收尾文案：0/0 与空备份路径都不留半句话", () => {
-  const src = code(read("src/components/SettingsOverlay.tsx"));
-  const start = src.indexOf("const runRegistryRepair");
-  assert.ok(start > 0, "SettingsOverlay 里找不到 runRegistryRepair");
-  const fn = src.slice(start, src.indexOf("const armRegistryRepair"));
-
-  assert.match(
-    fn,
-    /registryRepairNothingToDo/,
-    "真修完但一条都没动又报「已改名 0、删除 0」了 —— 用户会以为按钮坏了",
-  );
-  assert.match(
-    fn,
-    /registryRepairDoneNoBackup/,
-    "备份路径为空时会渲染成「备份在 」这种半句话",
-  );
-  assert.doesNotMatch(fn, /backupPath\s*\?\?\s*""/, "又用空串兜底 {path}（「备份在 」的来源）");
-});
-
 test("coll.applySwitch 在 9 个语言包里都换成了「切换到此分组」的说法", () => {
   const expected: Record<(typeof LOCALES)[number], string> = {
     en: "Switch to this collection",

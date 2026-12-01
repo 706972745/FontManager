@@ -643,14 +643,11 @@ test("E-062 / E-064 导出勾选与时间戳：只记整包、本地存储", () 
   has("src-tauri/src/library_pack.rs", "pub const PART_LIMIT: u64 = 2 * 1024 * 1024 * 1024;", "超 2 GiB 自动分卷");
 });
 
-test("E-066 / E-069 去重与注册表预览：dry run + 0 个也要有反馈", () => {
+test("E-066 去重：dry run + 0 个也要有反馈", () => {
   has(SO, 'data-hint="hint.dedupePreview"', "去重预览的悬停键");
   has(SO, 't("settings.dedupePreview")', "去重预览文案");
   has(SO, 'toast.info(t("settings.dedupeNone"), skippedNote);', "0 个时 info（附两类跳过原因）");
   has(SO, "void runDedupe(true)", "预览 = dry run");
-  has(SO, 'data-hint="hint.registryRepairPreview"', "注册表预览悬停键");
-  has(SO, "void runRegistryRepair(true)", "注册表预览 = dry run");
-  has(SO, 't("settings.registryRepairNone")', "0 个时「无需修复」");
 });
 
 test("E-071 / E-086 目录名重算：扫描中禁用、执行中不能关、有失败项留在面板", () => {

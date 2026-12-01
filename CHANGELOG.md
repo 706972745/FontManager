@@ -4,6 +4,16 @@ All notable changes to FontManager are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.9.1] — 2026-12-01
+
+### 移除
+
+- **去掉设置 → 库数据里的「修复字体注册表重名」**：预演 / 修复两个按钮、对应的后端命令
+  `registry_repair` 与注册表备份文件（`data/registry-repair-<时间戳>.json`）一并删除，
+  9 个语言包里的相关文案同步清掉。这个入口是为一次性清理 2.8.8 之前的历史遗留而做的，
+  根因（停用字体后编号不压实）已在 2.8.8 修掉，存量也清过了，保留入口只会让用户多一个
+  可能误点的「真写注册表」按钮。防重名的机制本身（`RegCache` 编号压实）原样保留。
+
 ## [2.9.0] — 2026-12-01
 
 这一版没有新功能，全部来自一次「把每个按钮都点一遍」的全量测试：441 个可测交互点、
