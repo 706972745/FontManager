@@ -156,7 +156,9 @@ export function StarRating({
               ref={popRef}
               className="rating-pop"
               style={{ left: pos.left, top: pos.top }}
-              role="group"
+              /* C-096：这是一组互斥的星级评分 —— 语义上是单选组，不是普通分组。
+                 读屏要能说出「单选组，当前 3 星」，所以父容器 radiogroup、每颗 radio。 */
+              role="radiogroup"
               aria-label={t("card.rating")}
               initial={{ opacity: 0, y: -5, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -172,6 +174,8 @@ export function StarRating({
                   <button
                     key={n}
                     className={`rating-star ${n <= (hover || rating) ? "rating-star-on" : ""}`}
+                    role="radio"
+                    aria-checked={n === rating}
                     aria-label={t("card.ratingStar", { count: n, name: family })}
                     onMouseEnter={() => setHover(n)}
                     onFocus={() => setHover(n)}

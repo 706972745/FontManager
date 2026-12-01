@@ -53,6 +53,8 @@ import { ApplyProgress } from "./ApplyProgress";
 import {
   applyFamilyFilters,
   familiesFor,
+  familyHasTag,
+  MIN_PREVIEW_SIZE_INDEX,
   searchLabelMaps,
   searchableFamily,
   sortFamilies,
@@ -168,11 +170,20 @@ const QuickItem = memo(function QuickItem({
   const displayName = useDisplayName();
   const sampleText = useFontStore((s) => s.sampleText);
   const sizeIndex = useFontStore((s) => s.sizeIndex);
+  /**
+   * 速览字号下限 24px（B-027 / F1）。
+   *
+   * `sizeIndex` 是**共享**的（完整界面 / 样张 / 速览用同一个档位），而样张允许 8px。
+   * 于是「样张拖到 8px → 标题栏点速览」会让速览那行预览字几乎不可读。
+   * 速览自己的读数一律走这个夹过的派生值；不去改 store 的夹取口径，
+   * 免得把样张的 8px 档一起弄坏。
+   */
+  const sizeIdx = Math.max(MIN_PREVIEW_SIZE_INDEX, sizeIndex);
   // 版权状态：手动设置优先，否则按版权信息自动识别（与完整界面卡片一致）
   const copyrightOverride = useFontStore((s) => s.copyrightStatus[family.name]);
   const copyrightExpiry = useFontStore((s) => s.copyrightExpiry[family.name]);
   const { snapshotBadges, collectionBadges } = useFamilyMembership(family.name, family.faces);
-  const size = SIZES[sizeIndex];
+  const size = SIZES[sizeIdx];
   /** 悬停跑马灯：示例文本被截断时缓慢左移展示结尾、移开快速回滚（用户 2026-11-05） */
   const previewMarquee = useMarquee(size);
   const lead = family.faces.find((f) => f.style === "Regular") ?? family.faces[0];
@@ -475,6 +486,15 @@ export function QuickBar() {
   const favoriteOnly = useFontStore((s) => s.favoriteOnly);
   const collectionFilter = useFontStore((s) => s.collectionFilter);
   const snapshotFilter = useFontStore((s) => s.snapshotFilter);
+  /**
+   * 标签范围筛选（2026-12-01 用户报「速览里点分类标签没反应」）。
+   *
+   * 筛选菜单是完整界面与速览**共用**的同一个 `FilterMenu`，它的「标签」子菜单写的是
+   * `tagFilter`。完整界面由 `selectVisibleFamilies` 消费，速览这份手写的筛选链
+   * 却只接了分组和快照 —— 于是速览里点标签只改了 store，列表纹丝不动。
+   * 口径必须与完整界面一致：多选取交集，且用 `familyHasTag`（含自动标签）。
+   */
+  const tagFilter = useFontStore((s) => s.tagFilter);
   const favorites = useFontStore((s) => s.favorites);
   const collections = useFontStore((s) => s.collections);
   const collectionFaces = useFontStore((s) => s.collectionFaces);
@@ -483,6 +503,8 @@ export function QuickBar() {
   const setSampleText = useFontStore((s) => s.setSampleText);
   const sizeIndex = useFontStore((s) => s.sizeIndex);
   const setSizeIndex = useFontStore((s) => s.setSizeIndex);
+  /** 速览字号下限 24px（B-027 / F1）：滑条、读数、填充比例都用这个夹过的值 */
+  const sizeIdx = Math.max(MIN_PREVIEW_SIZE_INDEX, sizeIndex);
   // 速览 ↔ 完整界面切换期间把内容钉在目标尺寸上，窗口形变时内容不重排
   const morph = useFontStore((s) => s.morph);
   const [query, setQuery] = useState("");
@@ -658,6 +680,10 @@ export function QuickBar() {
           (memberFaces.size > 0 && f.faces.some((fc) => memberFaces.has(faceKey(fc)))),
       );
     }
+    if (tagFilter.length > 0) {
+      // 多选取交集（「既带 A 又带 B」），与 `selectVisibleFamilies` 逐字一致。
+      scoped = scoped.filter((f) => tagFilter.every((tg) => familyHasTag(f, tg)));
+    }
     if (snapshotFilter.length > 0) {
       const index = buildFaceIndexCached(fonts);
       const ids = new Set<string>();
@@ -689,7 +715,7 @@ export function QuickBar() {
     scriptFilter, formatFilter, featureFilter, sourceFilter,
     charFilter, charMatches, variableOnly, toggleableOnly, licenseFilter, copyrightStatus,
     ratings, ratingFilter, activatedAt,
-    favoriteOnly, collectionFilter, snapshotFilter, favorites, collections, collectionFaces, snapshots,
+    favoriteOnly, collectionFilter, snapshotFilter, tagFilter, favorites, collections, collectionFaces, snapshots,
   ]);
 
   /**
@@ -734,8 +760,8 @@ export function QuickBar() {
      * `max(112, 预览字高 × 1.15 + 8)` —— 32/48/64 档都落在 112，96 档给到 ≈118。
      * 这只是估高：滚动位置的最终值由 measureElement 实测覆盖，估偏只影响滑块长度。
      */
-    () => Math.max(112, Math.round(SIZES[sizeIndex] * 1.15) + 8),
-    [sizeIndex],
+    () => Math.max(112, Math.round(SIZES[sizeIdx] * 1.15) + 8),
+    [sizeIdx],
   );
   /**
    * 行 key 用族名（`measureElement` 的实测缓存按它索引）。
@@ -1057,10 +1083,17 @@ export function QuickBar() {
                   data-hint="hint.qbAutoHide"
                   className={`qb-btn ${autoHide ? "qb-btn-on" : ""}`}
                   aria-pressed={autoHide}
+                  /* 可访问名固定用 quickbar.autoHide，状态交给 aria-pressed：
+                     APG 的 toggle button 要求「名字不随状态变」，否则读屏会念
+                     「已开启…点击关闭」，再叠加 aria-pressed 的「已按下」，一句三遍。
+                     2.9.0 Round 2 先试过按状态换 On/Off 两句，复核判定违反 APG，已回退。 */
                   aria-label={t("quickbar.autoHide")}
                   onClick={() => setAutoHide(!autoHide)}
                 >
-                  {autoHide ? <Pin size={13} strokeWidth={1.5} /> : <PinOff size={13} strokeWidth={1.5} />}
+                  {/* 图标跟着语义走：开启「贴顶收起」= 不钉住 → PinOff；
+                      关闭 = 一直钉在那儿 → Pin。原来正好画反了
+                      （README / CHANGELOG 的口径都是「点图钉 = 固定」）。 */}
+                  {autoHide ? <PinOff size={13} strokeWidth={1.5} /> : <Pin size={13} strokeWidth={1.5} />}
                 </button>
                 <button
                   data-hint="hint.backFull"
@@ -1116,22 +1149,24 @@ export function QuickBar() {
               </span>
               <div
                 className="topbar-size qb-size"
-                style={{ "--fill": `${(sizeIndex / (SIZES.length - 1)) * 100}%` } as CSSProperties}
+                style={{ "--fill": `${(sizeIdx / (SIZES.length - 1)) * 100}%` } as CSSProperties}
               >
                 <input
                   type="range"
-                  min={0}
+                  // 下限固定卡片档下限（24px）：从样张带着 8px 进来也不许再往下拖
+                  min={MIN_PREVIEW_SIZE_INDEX}
                   max={SIZES.length - 1}
                   step={1}
-                  value={sizeIndex}
+                  value={sizeIdx}
                   onChange={(e) => setSizeIndex(Number(e.target.value))}
                   aria-label={t("top.sizeAria")}
+                  aria-valuetext={`${SIZES[sizeIdx]}px`}
                 />
               </div>
               <span className="qb-a qb-a-lg" aria-hidden="true">
                 A
               </span>
-              <span className="qb-size-value tabular">{SIZES[sizeIndex]}px</span>
+              <span className="qb-size-value tabular">{SIZES[sizeIdx]}px</span>
               <FilterMenu membership />
             </div>
 
@@ -1153,7 +1188,8 @@ export function QuickBar() {
                     {t("sort.activated")}
                   </span>
                   <span className="qb-meta-r tabular">
-                    {SIZES[0]}–{SIZES[SIZES.length - 1]} PX
+                    {/* 读数下限跟着滑条走（B-027）：速览最小 24px，不再宣称 8px */}
+                    {SIZES[MIN_PREVIEW_SIZE_INDEX]}–{SIZES[SIZES.length - 1]} PX
                   </span>
                 </>
               )}

@@ -41,6 +41,16 @@ interface Cmd {
   label: string;
   hint?: string;
   icon: ReactNode;
+  /**
+   * G-047：这一项是否是**当前值**（视图 / 主题 / 语言三类）。
+   *
+   * 命令面板里「切到列表视图」「切到深色」「切到日本語」都是幂等设置项，
+   * 之前完全看不出哪个是已生效的 —— 只能靠点完再去看界面确认。
+   * 勾选标记 + `aria-current` 把「当前值」说出来（用 `aria-current` 而不是
+   * `aria-checked`：`role="option"` 上挂 `aria-checked` 不合法，而 `aria-selected`
+   * 已经被光标占用了）。
+   */
+  checked?: boolean;
   run: () => void;
 }
 
@@ -145,18 +155,21 @@ export function CommandPalette() {
         id: "view-grid",
         label: t("palette.viewGrid"),
         icon: <LayoutGrid size={14} strokeWidth={1.5} />,
+        checked: s.viewMode === "grid",
         run: () => s.setViewMode("grid"),
       },
       {
         id: "view-list",
         label: t("palette.viewList"),
         icon: <List size={14} strokeWidth={1.5} />,
+        checked: s.viewMode === "list",
         run: () => s.setViewMode("list"),
       },
       {
         id: "view-specimen",
         label: t("palette.viewSpecimen"),
         icon: <Columns3 size={14} strokeWidth={1.5} />,
+        checked: s.viewMode === "specimen",
         run: () => s.setViewMode("specimen"),
       },
       ...(["dark", "light", "system"] as const).map(
@@ -164,6 +177,7 @@ export function CommandPalette() {
           id: `theme-${mode}`,
           label: t("palette.theme", { name: t(`theme.${mode}`) }),
           icon: <SunMoon size={14} strokeWidth={1.5} />,
+          checked: s.themePref === mode,
           run: () => s.setThemePref(mode),
         }),
       ),
@@ -177,6 +191,7 @@ export function CommandPalette() {
                 : (LOCALES.find((l) => l.code === code)?.name ?? code),
           }),
           icon: <Languages size={14} strokeWidth={1.5} />,
+          checked: localePref === code,
           run: () => s.setLocalePref(code),
         }),
       ),
@@ -343,6 +358,9 @@ export function CommandPalette() {
                   <button
                     role="option"
                     aria-selected={i === cursor}
+                    // G-047：当前生效的视图 / 主题 / 语言带「当前」语义。
+                    // 用全局属性 aria-current（option 上挂 aria-checked 不合法）。
+                    aria-current={c.checked ? "true" : undefined}
                     data-active={i === cursor}
                     className={`palette-item ${i === cursor ? "palette-active" : ""}`}
                     onMouseEnter={() => setCursor(i)}
@@ -350,6 +368,12 @@ export function CommandPalette() {
                   >
                     {c.icon}
                     <span className="palette-label">{c.label}</span>
+                    {/* 勾选标记复用右侧灰字的样式槽，不新增 CSS */}
+                    {c.checked && (
+                      <span className="palette-item-hint" aria-hidden="true">
+                        ✓
+                      </span>
+                    )}
                     {c.hint && <span className="palette-item-hint">{c.hint}</span>}
                   </button>
                 </li>

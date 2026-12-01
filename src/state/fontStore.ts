@@ -67,6 +67,7 @@ import {
 import { DEFAULT_HOTKEY, normalizeHotkey, type HotkeySpec } from "../lib/hotkey";
 import { cjkKnown } from "../lib/cjk";
 import { familyCopyrightClass } from "../lib/license";
+import type { DestructivePending } from "../lib/destructiveCopy";
 import {
   APPLY_CHUNK,
   dropRedundantCopies,
@@ -542,10 +543,14 @@ interface FontStore {
   trashConfirm: string[] | null;
 
   /**
-   * DEF-1/DEF-2：待确认的「删除非空分组 / 清空快照」，非 null 时弹确认框。
-   * `count` 在发起时就算好（分组成员 = 整族 + 字重两级），对话框不再自己算。
+   * 待确认的危险动作，非 null 时弹确认框。
+   *
+   * 2.9.0 从「删分组 / 清快照」两种扩到五种（L-01 / L-02）：快照删除与回收站的
+   * 「清空 / 永久删除」原来直接调底层 action，误触就是不可逆的数据丢失。
+   * `count` 在发起时就算好（分组成员 = 整族 + 字重两级），对话框不再自己算；
+   * 文案映射见 `lib/destructiveCopy.ts`（纯函数，可单测）。
    */
-  pendingDestructive: { kind: "collection" | "snapshot"; name: string; count: number } | null;
+  pendingDestructive: DestructivePending | null;
 
   /** E2：上次没跑完的批量断点（启动时从 state.pending_batch 读入），非 null 时弹「继续吗」 */
   pendingResume: PendingBatch | null;
@@ -587,6 +592,10 @@ interface FontStore {
   restoreTrash: (entryId: string) => Promise<void>;
   deleteTrashEntry: (entryId: string) => Promise<void>;
   emptyTrash: () => Promise<void>;
+  /** L-02：回收站「清空」的统一入口。空回收站无事可做（静默返回）；否则先弹确认 */
+  requestEmptyTrash: () => void;
+  /** L-02：回收站单条「永久删除」的统一入口（行内按钮与右键菜单都走这里） */
+  requestDeleteTrashEntry: (entry: TrashEntry) => void;
   setFamilyTags: (family: string, tags: string[]) => Promise<void>;
   removeTagEverywhere: (tag: string) => Promise<void>;
   /* ---- 标签元数据 / 标签分组（2.3.0，与 AssetManager 同一套语义） ---- */
@@ -598,6 +607,13 @@ interface FontStore {
   renameTag: (from: string, to: string) => Promise<void>;
   /** 从所有字体上彻底删掉一条标签（连带颜色/分组元数据） */
   purgeTag: (tag: string) => Promise<void>;
+  /**
+   * X-009：删标签的统一入口（标签编辑卡底部的危险按钮走这里）。
+   * 标签挂在 N 个字族上时先弹确认 —— 「全库移除」这种动作点一下就执行太狠。
+   */
+  requestPurgeTag: (tag: string) => void;
+  /** X-009：解散标签分组的统一入口。组内标签不删，只回到未分组 */
+  requestDeleteTagGroup: (group: string) => void;
   newTagGroup: (name: string) => Promise<void>;
   renameTagGroup: (from: string, to: string) => Promise<void>;
   setTagGroupColor: (name: string, color: string | null) => Promise<void>;
@@ -660,6 +676,11 @@ interface FontStore {
    * 非空先弹确认框——测试文档 §4.8 要求确认框存在。
    */
   requestClearSnapshot: (name: string) => void;
+  /**
+   * L-01：删除快照的统一入口（操作条末位按钮 / 侧栏右键 / Delete 键都走这里）。
+   * 快照不存在静默返回；存在就先弹确认 —— 删掉的是快照记录，字体本身不动。
+   */
+  requestDeleteSnapshot: (name: string) => void;
   /** DEF-1/DEF-2：确认框的「删除 / 清除」，按 pendingDestructive 分发 */
   confirmPendingDestructive: () => Promise<void>;
   cancelPendingDestructive: () => void;
@@ -3194,6 +3215,29 @@ export const useFontStore = create<FontStore>((set, get) => ({
     }
   },
 
+  /**
+   * L-02：回收站「清空」的确认入口。
+   *
+   * 空回收站直接被 `TrashView` 挡在外面（那里整块换成空态），这里再挡一次：
+   * 「清空一个空回收站」没有任何效果，弹框只会让用户以为真删了什么。
+   */
+  requestEmptyTrash: () => {
+    const count = get().trash.length;
+    if (count === 0) return;
+    set({ pendingDestructive: { kind: "trashEmpty", name: "", count } });
+  },
+
+  /**
+   * L-02：回收站单条「永久删除」的确认入口。
+   *
+   * `name` 存族名（对话框标题里给用户认人用），`id` 才是底层要的条目键；
+   * 条目在一帧之间被还原掉（右键菜单停留期间点了「还原」）时静默返回。
+   */
+  requestDeleteTrashEntry: (entry) => {
+    if (!get().trash.some((e) => e.id === entry.id)) return;
+    set({ pendingDestructive: { kind: "trashEntry", name: entry.family, count: 0, id: entry.id } });
+  },
+
   setAutoTagEnabled: (enabled) => {
     // 配置对象换新身份 → familiesFor 的三层缓存自然失效，下一次取字族就按新开关重算
     setAutoTagConfig({ ...currentAutoTagConfig(), enabled });
@@ -3481,6 +3525,28 @@ export const useFontStore = create<FontStore>((set, get) => ({
       set({ tagGroups: prev });
       toast.error(t("toast.couldntSaveTags"), String(e));
     }
+  },
+
+  /**
+   * X-009：删标签的确认入口。
+   *
+   * `count` = 这条标签挂在多少个字族上（确认框里要说清「会影响多少」）。
+   * 自动标签不落库，`purgeTag` 内部会把它转成「不再建议」的否决名单 —— 这条链不变。
+   */
+  requestPurgeTag: (tag) => {
+    const count = Object.values(get().tags).filter((list) => list.includes(tag)).length;
+    set({ pendingDestructive: { kind: "tag", name: tag, count } });
+  },
+
+  /**
+   * X-009：解散标签分组的确认入口。
+   *
+   * `count` = 组里有多少标签（它们不会被删，只是回到未分组），
+   * 正文要把这条边界说清楚 —— 用户最怕的是「解散了标签也没了」。
+   */
+  requestDeleteTagGroup: (group) => {
+    const count = Object.values(get().tagMeta).filter((m) => m.group === group).length;
+    set({ pendingDestructive: { kind: "tagGroup", name: group, count } });
   },
 
   deleteTagGroup: async (name) => {
@@ -4075,15 +4141,50 @@ export const useFontStore = create<FontStore>((set, get) => ({
     set({ pendingDestructive: { kind: "snapshot", name, count: snap.entries.length } });
   },
 
-  /** DEF-1/DEF-2：确认框的「删除分组 / 清除」。确认即执行，原路复用底层 action */
+  /**
+   * L-01：删除快照的统一入口（操作条 / 侧栏右键 / Delete 键）。
+   *
+   * 与 `requestDeleteCollection` 不同，这里**空快照也要确认**：删的是快照这个容器
+   * 本身（连名字、创建时间一起没了），不是它里面的内容，用户没有任何「重来一次」
+   * 的按钮。`count` 只用来在正文里说清「这个快照里有几条记录」。
+   */
+  requestDeleteSnapshot: (name) => {
+    const snap = get().snapshots.find((s) => s.name === name);
+    if (!snap) return;
+    set({ pendingDestructive: { kind: "snapshotDelete", name, count: snap.entries.length } });
+  },
+
+  /**
+   * 确认框的「删除 / 清除 / 清空」。确认即执行，原路复用底层 action ——
+   * 底层逻辑（乐观更新、失败回滚、toast）一行没改，这里只多一道闸。
+   */
   confirmPendingDestructive: async () => {
     const pending = get().pendingDestructive;
     if (!pending) return;
     set({ pendingDestructive: null });
-    if (pending.kind === "collection") {
-      await get().deleteCollection(pending.name);
-    } else {
-      await get().clearSnapshot(pending.name);
+    switch (pending.kind) {
+      case "collection":
+        await get().deleteCollection(pending.name);
+        return;
+      case "snapshot":
+        await get().clearSnapshot(pending.name);
+        return;
+      case "snapshotDelete":
+        await get().deleteSnapshot(pending.name);
+        return;
+      case "trashEmpty":
+        await get().emptyTrash();
+        return;
+      case "trashEntry":
+        // 没有 id 说明条目已被还原（对话框开着的时候），此时什么都不该删
+        if (pending.id) await get().deleteTrashEntry(pending.id);
+        return;
+      case "tag":
+        await get().purgeTag(pending.name);
+        return;
+      case "tagGroup":
+        await get().deleteTagGroup(pending.name);
+        return;
     }
   },
 

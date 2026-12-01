@@ -9,8 +9,11 @@ export function TrashView() {
   const t = useT();
   const trash = useFontStore((s) => s.trash);
   const restoreTrash = useFontStore((s) => s.restoreTrash);
-  const deleteTrashEntry = useFontStore((s) => s.deleteTrashEntry);
-  const emptyTrash = useFontStore((s) => s.emptyTrash);
+  // L-02：这里的两个动作都是**真删文件、不可恢复**，2.8.9 之前点一下就执行。
+  // 现在一律先过确认框（`request*` → pendingDestructive → DestructiveConfirmDialog），
+  // 底层 `emptyTrash` / `deleteTrashEntry` 只由确认分支调用，行为不变。
+  const requestDeleteTrashEntry = useFontStore((s) => s.requestDeleteTrashEntry);
+  const requestEmptyTrash = useFontStore((s) => s.requestEmptyTrash);
 
   if (trash.length === 0) {
     return (
@@ -35,7 +38,7 @@ export function TrashView() {
         </span>
         <motion.button
           className="trash-empty-btn"
-          onClick={() => void emptyTrash()}
+          onClick={() => requestEmptyTrash()}
           whileHover={{ y: -1, transition: spring }}
           whileTap={{ scale: 0.97, transition: springSnappy }}
         >
@@ -60,7 +63,7 @@ export function TrashView() {
                   {
                     label: t("trash.deletePermanently"),
                     danger: true,
-                    action: () => void deleteTrashEntry(entry.id),
+                    action: () => requestDeleteTrashEntry(entry),
                   },
                 ])
               }
@@ -82,7 +85,7 @@ export function TrashView() {
               <motion.button
                 data-hint="hint.trashDelete"
                 className="trash-action trash-delete"
-                onClick={() => void deleteTrashEntry(entry.id)}
+                onClick={() => requestDeleteTrashEntry(entry)}
                 whileHover={{ y: -1, transition: spring }}
                 whileTap={{ scale: 0.97, transition: springSnappy }}
               >

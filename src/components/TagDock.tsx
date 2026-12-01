@@ -94,10 +94,24 @@ export function TagDock() {
   const tags = useFontStore((s) => s.tags);
   const tagMeta = useFontStore((s) => s.tagMeta);
   const tagGroups = useFontStore((s) => s.tagGroups);
+  /**
+   * 危险按钮「先开确认框、再收卡片」时，卡片记下的「该还焦点的行」。
+   * 确认框取消后由下面的 effect 回填；确认后行已不存在，就让它自然落到别处。
+   */
+  const pendingDestructive = useFontStore((s) => s.pendingDestructive);
+  const focusAfterConfirm = useRef<{ el: HTMLElement | null; name: string } | null>(null);
   const nav = useFontStore((s) => s.nav);
   const setNav = useFontStore((s) => s.setNav);
-  const purgeTag = useFontStore((s) => s.purgeTag);
   const removeTagEverywhere = useFontStore((s) => s.removeTagEverywhere);
+  /**
+   * 2026-12-01（2.9.0 Round 2）：右键菜单的两条危险项也走确认链。
+   *
+   * 编辑卡底部按钮在 Round 1 已改成 `request*`，但同一动作的右键入口还直连底层
+   * action —— 同一个「从所有字体移除」/「解散分组」，走卡片有确认、走右键没有。
+   * 危险动作不该因为入口不同而改变安全性（QA 基线 D-060 / D-063 因此翻新）。
+   */
+  const requestPurgeTag = useFontStore((s) => s.requestPurgeTag);
+  const requestDeleteTagGroup = useFontStore((s) => s.requestDeleteTagGroup);
   // 「+ 标签」要落到具体字体上：标签在数据里是「字族 → 标签」的反向表，
   // 没有任何字体挂着的标签无处可存（见 state.tags 的类型）。所以先取选中态。
   const selection = useFontStore((s) => s.selection);
@@ -114,6 +128,79 @@ export function TagDock() {
   const [draft, setDraft] = useState("");
   const [q, setQ] = useState("");
   const [edit, setEdit] = useState<EditTarget | null>(null);
+  /**
+   * 编辑卡的「来处」（D-075）。
+   *
+   * 卡片是浮层：关掉之后焦点掉回 `<body>`，键盘用户再按 Tab 就要从文档开头重走一遍，
+   * 位置全丢了。打开时记下当时的焦点元素（行本体 / 行尾 ⋯ / F2 都落在行上），
+   * 关闭时还回去；那个元素可能已经不在了（被过滤掉、被改名替换），
+   * 就退回到同名的标签行（行上有 `data-tag-row`）。
+   */
+  const editReturn = useRef<{ el: HTMLElement | null; name: string } | null>(null);
+
+  const openEdit = (target: EditTarget) => {
+    editReturn.current = {
+      el: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      name: target.name,
+    };
+    setEdit(target);
+  };
+
+  const closeEdit = () => {
+    const back = editReturn.current;
+    editReturn.current = null;
+    setEdit(null);
+    if (!back) return;
+    // 等卡片真的卸载（下一帧）再还焦点：此刻它还占着 DOM，focus 会被它抢走
+    window.requestAnimationFrame(() => {
+      /**
+       * 2026-12-01（2.9.0 Round 2 复核）：危险按钮会先 `request*` 开确认框、再收起卡片。
+       * 若这里照旧还焦点，rAF 会晚于确认框的 `panelRef.focus()`，把焦点抢回标签行 ——
+       * 读屏不播报 aria-modal，Tab 一次才被焦点陷阱拉回来。
+       * 有确认框接管时先记账，等确认框关掉再还（见下面那个 effect）。
+       */
+      if (useFontStore.getState().pendingDestructive) {
+        focusAfterConfirm.current = back;
+        return;
+      }
+      const el =
+        back.el?.isConnected === true
+          ? back.el
+          : document.querySelector<HTMLElement>(`[data-tag-row="${CSS.escape(back.name)}"]`);
+      el?.focus({ preventScroll: true });
+    });
+  };
+
+  /**
+   * 确认框关掉后把焦点还回标签行。
+   *
+   * 为什么必须有：确认框卸载时 `useFocusTrap` 会把焦点还给「挂载瞬间的 activeElement」——
+   * 那一帧卡片按钮已经被同一次 commit 摘掉了，opener 指向 body，焦点就掉到页面根部，
+   * 键盘用户得从头顶 Tab 一遍才能回到标签。取消（标签还在）尤其明显。
+   * 确认（标签已删）时行已不存在，querySelector 取不到，就什么都不做。
+   */
+  useEffect(() => {
+    if (pendingDestructive) return;
+    const back = focusAfterConfirm.current;
+    if (!back) return;
+    focusAfterConfirm.current = null;
+    window.requestAnimationFrame(() => {
+      const el =
+        back.el?.isConnected === true
+          ? back.el
+          : document.querySelector<HTMLElement>(`[data-tag-row="${CSS.escape(back.name)}"]`);
+      /**
+       * 兜底（QA 复核建议）：确认删除后那一行必然消失，`el` 为 null，焦点会掉到 body。
+       * 依次退到「任意一条标签行」→「面板头」。两者都是 `tabIndex={0}`，
+       * 键盘用户至少还在标签区里，不用从页首重新 Tab 一遍。
+       */
+      const target =
+        el ??
+        document.querySelector<HTMLElement>("[data-tag-row]") ??
+        document.querySelector<HTMLElement>(".tag-dock-head");
+      target?.focus({ preventScroll: true });
+    });
+  }, [pendingDestructive]);
   const addRef = useRef<HTMLDivElement>(null);
 
   /**
@@ -333,7 +420,7 @@ export function TagDock() {
     if (!isAuto) {
       items.push({
         label: t("tag.edit"),
-        action: () => setEdit({ kind: "tag", name, x, y }),
+        action: () => openEdit({ kind: "tag", name, x, y }),
       });
     }
     items.push({ kind: "separator" });
@@ -342,7 +429,7 @@ export function TagDock() {
       danger: true,
       action: () => {
         if (isAuto) void removeTagEverywhere(name);
-        else void purgeTag(name);
+        else requestPurgeTag(name);
       },
     });
     openContextMenuAt(x, y, items);
@@ -352,13 +439,13 @@ export function TagDock() {
     openContextMenuAt(x, y, [
       {
         label: t("tag.groupEdit"),
-        action: () => setEdit({ kind: "group", name, x, y }),
+        action: () => openEdit({ kind: "group", name, x, y }),
       },
       { kind: "separator" },
       {
         label: t("tag.groupDissolve"),
         danger: true,
-        action: () => void useFontStore.getState().deleteTagGroup(name),
+        action: () => requestDeleteTagGroup(name),
       },
     ]);
   };
@@ -376,6 +463,9 @@ export function TagDock() {
       // 从 2.3.0 写进样式表起就一直没生效（行上没有这个类），所以自动标签
       // 一直显示成和手工标签一样的实心灰点（用户 2026-11-16：「这个圆点你也一点没改」）。
       className={`tag-row ${isAuto ? "auto" : ""} ${tagColorClass(color)} ${activeTag === name ? "sel" : ""}`}
+      /* 编辑卡关闭后要把焦点还回来（D-075）：优先还给打开它的那个元素，
+         那个元素没了（行被过滤 / 改名换了一行）就按这个属性找回同名行。 */
+      data-tag-row={name}
       /* 键盘可达：只加无障碍语义与按键，不动 DOM 结构与动画。
          容器是 `role="listbox"`，行只能是 `option`（用 button 会破坏 listbox 语义）。 */
       role="option"
@@ -390,7 +480,7 @@ export function TagDock() {
           // 键盘打开编辑卡：定位到行右端，和「⋯」按钮点出来的位置一致
           e.preventDefault();
           const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          setEdit({ kind: "tag", name, x: rect.right, y: rect.bottom + 4 });
+          openEdit({ kind: "tag", name, x: rect.right, y: rect.bottom + 4 });
         }
       }}
       onMouseDown={(e) => {
@@ -417,7 +507,7 @@ export function TagDock() {
         onClick={(e) => {
           e.stopPropagation();
           const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          setEdit({ kind: "tag", name, x: rect.right, y: rect.bottom + 4 });
+          openEdit({ kind: "tag", name, x: rect.right, y: rect.bottom + 4 });
         }}
       >
         <MoreHorizontal size={12} strokeWidth={2} />
@@ -627,7 +717,7 @@ export function TagDock() {
                     onClick={(e) => {
                       e.stopPropagation();
                       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                      setEdit({ kind: "group", name: g.name, x: rect.right, y: rect.bottom + 4 });
+                      openEdit({ kind: "group", name: g.name, x: rect.right, y: rect.bottom + 4 });
                     }}
                   >
                     <MoreHorizontal size={12} strokeWidth={2} />
@@ -686,7 +776,7 @@ export function TagDock() {
           <TagEditCard
             key={`${edit.kind}:${edit.name}`}
             target={edit}
-            onClose={() => setEdit(null)}
+            onClose={closeEdit}
           />
         )}
       </AnimatePresence>
@@ -710,8 +800,9 @@ function TagEditCard({ target, onClose }: { target: EditTarget; onClose: () => v
   const setTagGroupColor = useFontStore((s) => s.setTagGroupColor);
   const renameTag = useFontStore((s) => s.renameTag);
   const renameTagGroup = useFontStore((s) => s.renameTagGroup);
-  const purgeTag = useFontStore((s) => s.purgeTag);
-  const deleteTagGroup = useFontStore((s) => s.deleteTagGroup);
+  // X-009：卡片底部的危险按钮走确认入口（底层 purgeTag / deleteTagGroup 只由确认分支调用）
+  const requestPurgeTag = useFontStore((s) => s.requestPurgeTag);
+  const requestDeleteTagGroup = useFontStore((s) => s.requestDeleteTagGroup);
 
   const isTag = target.kind === "tag";
   /**
@@ -821,9 +912,14 @@ function TagEditCard({ target, onClose }: { target: EditTarget; onClose: () => v
       {isTag && (
         <>
           <div className="tag-edit-label">{t("tag.group")}</div>
-          <div className="tag-group-pick">
+          {/* D-071：分组归属是**互斥**的，同一时刻只会亮一个 chip —— 语义上是单选组。
+              以前只有 `on` 这个视觉类，读屏读不出「这条标签现在在哪个组」。
+              紧跟着的「新建分组」是动作而不是选项，保持普通 button 语义。 */}
+          <div className="tag-group-pick" role="radiogroup" aria-label={t("tag.group")}>
             <button
               className={`tag-group-chip ${!meta?.group ? "on" : ""}`}
+              role="radio"
+              aria-checked={!meta?.group}
               onClick={() => void setTagGroup(current, null)}
             >
               {t("tag.ungrouped")}
@@ -832,6 +928,8 @@ function TagEditCard({ target, onClose }: { target: EditTarget; onClose: () => v
               <button
                 key={g.name}
                 className={`tag-group-chip ${meta?.group === g.name ? "on" : ""}`}
+                role="radio"
+                aria-checked={meta?.group === g.name}
                 onClick={() => void setTagGroup(current, g.name)}
               >
                 <span className={`tag-dot ${tagColorClass(g.color)}`} aria-hidden />
@@ -869,8 +967,11 @@ function TagEditCard({ target, onClose }: { target: EditTarget; onClose: () => v
         <button
           className="tag-edit-danger"
           onClick={() => {
-            if (isTag) void purgeTag(current);
-            else void deleteTagGroup(current);
+            // X-009：删标签 / 解散分组都是不可撤销的元数据删除（标签会从所有字体上消失），
+            // 2.9.0 之前点一下就执行。现在先过确认框，卡片同时收起 ——
+            // 卡片留着会盖住确认框，而且用户点完这个按钮本来就不打算继续编辑。
+            if (isTag) requestPurgeTag(current);
+            else requestDeleteTagGroup(current);
             onClose();
           }}
         >

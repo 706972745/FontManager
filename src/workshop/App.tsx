@@ -27,6 +27,7 @@ import {
   type PanelRuntimes,
 } from "./api.ts";
 import { isPanelLocale, panelT, type PanelLocale } from "./i18n.ts";
+import { shouldAutoRefresh } from "./refreshBackoff.ts";
 import { BlinkCaretInput } from "../design/primitives/BlinkCaretInput.tsx";
 import { UploadDialog } from "./UploadDialog.tsx";
 import { dropTakedown, pendingCount, readStore } from "./submissions.ts";
@@ -59,9 +60,52 @@ const RUNTIME_FILTERS = ["python", "node", "none"] as const;
 /** 缓存有效期（毫秒）：与在线页一致，1 分钟内不重复拉 */
 const CACHE_TTL_MS = 60_000;
 
+/**
+ * 清单超过这个时长没被重算，就在「更新于」后面加一句提示。
+ *
+ * 30 分钟是「聚合明显没跟上」的分界：正常情况下作者合并后 1~2 分钟内就重算完
+ * （见 `aggregate.yml`），拖到半小时只可能是仓库里那个 `chore(index):` PR 没人合。
+ */
+const STALE_HINT_MS = 30 * 60_000;
+
+/**
+ * 面板**一直开着**时的兜底刷新间隔（5 分钟）。
+ *
+ * 与 `CACHE_TTL_MS`（1 分钟）是两件事：那个决定「首屏能不能直接用缓存」，
+ * 这个决定「人不动手的时候多久看一眼上游」。用户原话是「面板不会自动更新最新插件信息」——
+ * 在此之前只有「上传弹窗开着 + 还有 pending」才 15 秒轮询，其余时候清单是死的。
+ */
+const IDLE_REFRESH_MS = 5 * 60_000;
+
+/**
+ * 「更新于」显示的是**清单自身的生成时间**，不是本机拉取时间。
+ *
+ * 两者差得很远：`by-app/fm.json` 的 `generatedAt` 由仓库里的聚合脚本写，而聚合要等
+ * `chore(index):` PR 被合并才落地（实测停过 78 分钟）；`fetchedAt` 只说明我们几点拉的，
+ * 永远是「刚刚」。拿 fetchedAt 上屏，等于把「清单陈旧」这件事藏起来 —— 用户看到的是
+ * 「刚刚更新」却装到 404。
+ *
+ * `ago()` 吃的是**秒**（在线页的老口径），两个时间戳都在这里统一换成秒再传进去。
+ */
+function manifestSeconds(generatedAt: number | null, fetchedAt: number): number {
+  return Math.floor((generatedAt ?? fetchedAt) / 1000);
+}
+
+/** `generatedAt`（UTC 字符串）→ ms；解析不出来就当没有，回落本机拉取时间（老数据不白屏） */
+function manifestTime(iso: string | null): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 interface Cache {
   entries: WorkshopEntry[];
   fetchedAt: number;
+  /**
+   * 清单自身的生成时间（ms）。老缓存（本版之前写下的）没有这个字段 → `null`，
+   * 此时「更新于」回落到 `fetchedAt`，行为与本版之前一致。
+   */
+  generatedAt: number | null;
 }
 let cache: Cache | null = null;
 
@@ -98,6 +142,8 @@ function persistedCache(): Cache | null {
             (e) => !!e && typeof e.id === "string" && isPluginId(e.id),
           ),
           fetchedAt: v.fetchedAt,
+          // 老缓存没这个字段（本版之前写下的）→ null，界面上回落 fetchedAt
+          generatedAt: typeof v.generatedAt === "number" ? v.generatedAt : null,
         };
       }
     }
@@ -109,7 +155,11 @@ function persistedCache(): Cache | null {
 
 function savePersistedCache(c: Cache) {
   try {
-    const payload = JSON.stringify({ entries: c.entries, fetchedAt: c.fetchedAt });
+    const payload = JSON.stringify({
+      entries: c.entries,
+      fetchedAt: c.fetchedAt,
+      generatedAt: c.generatedAt,
+    });
     if (payload.length > INDEX_CACHE_MAX_CHARS) return;
     localStorage.setItem(INDEX_CACHE_KEY, payload);
   } catch {
@@ -282,6 +332,10 @@ export function WorkshopPanel() {
   const [fetchedAt, setFetchedAt] = useState<number | null>(
     () => persistedCache()?.fetchedAt ?? null,
   );
+  /** 清单自身的生成时间（ms）；`null` = 这份清单没有/读不出 generatedAt，回落 fetchedAt */
+  const [generatedAt, setGeneratedAt] = useState<number | null>(
+    () => persistedCache()?.generatedAt ?? null,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -353,6 +407,15 @@ export function WorkshopPanel() {
    * `cache`：TS 在 `cache = null` 之后会把它的类型收窄成 `null`，
    * 而且 `load` 内部的赋值对调用方的类型收窄也不可见。
    */
+  /**
+   * 上一次拉清单**失败**的时间（ms，0 = 没失败过或已恢复）。
+   *
+   * 兜底刷新靠它退避：`error` 一旦置上就只有 `load` 开头的 `setError(null)` 能清，
+   * 若 tick 只看「有 error 就跳过」，一次断网就能把它永久打死（QA 第二轮实测）。
+   * 所以记时间而不是记布尔：超过退避期就允许再试一次，成功即自愈。
+   */
+  const lastFailAt = useRef(0);
+
   const load = useCallback(async (force: boolean): Promise<WorkshopEntry[]> => {
     // 两级缓存：模块级（同一次打开内）→ localStorage（跨窗口）。
     // 只有后者能让「点开面板」不再每次都等网络。
@@ -362,6 +425,7 @@ export function WorkshopPanel() {
         cache = hit;
         setEntries(hit.entries);
         setFetchedAt(hit.fetchedAt);
+        setGeneratedAt(hit.generatedAt);
         return hit.entries;
       }
     }
@@ -372,13 +436,19 @@ export function WorkshopPanel() {
       // 的还是旧清单，看起来就是「刷新按钮没用」。
       const text = await fetchIndexText({ fresh: force });
       const index = parseWorkshopIndexStrict(text);
-      const next: Cache = { entries: index.entries, fetchedAt: Date.now() };
+      const next: Cache = {
+        entries: index.entries,
+        fetchedAt: Date.now(),
+        // 清单自己的时间戳（UTC ISO → ms）；解析不出来就 null，界面回落本机拉取时间
+        generatedAt: manifestTime(index.generatedAt),
+      };
       cache = next;
       savePersistedCache(next);
       // 再往主程序的数据目录写一份（跨窗口/跨重启都在）—— 尽力而为，失败不影响本次
       void panelApi.setIndexCache(next.entries, next.fetchedAt).catch(() => {});
       setEntries(next.entries);
       setFetchedAt(next.fetchedAt);
+      setGeneratedAt(next.generatedAt);
       // 新清单里已经没有的「待生效」标记可以收工了（它真的下架了）
       setRemoved((prev) => {
         const ids = Object.keys(prev);
@@ -394,8 +464,12 @@ export function WorkshopPanel() {
         saveRemoved(kept);
         return kept;
       });
+      // 这一拍成功：把失败时间清掉，兜底刷新立刻回到正常节拍（自愈）
+      lastFailAt.current = 0;
       return next.entries;
     } catch (err) {
+      // 记下失败时刻：兜底 tick 靠它算退避，而不是靠「error 是否非空」（那样会永久停摆）
+      lastFailAt.current = Date.now();
       setError(String(err));
       return [];
     } finally {
@@ -482,11 +556,15 @@ export function WorkshopPanel() {
             const restored: Cache = {
               entries: c.entries as WorkshopEntry[],
               fetchedAt: typeof c.fetchedAt === "number" ? c.fetchedAt : 0,
+              // 主程序那份缓存只有 entries + fetchedAt（不扩 IPC 契约）：生成时间未知
+              // → null，界面回落 fetchedAt；等下一轮网络回来就有了
+              generatedAt: null,
             };
             cache = restored;
             savePersistedCache(restored);
             setEntries(restored.entries);
             setFetchedAt(restored.fetchedAt);
+            setGeneratedAt(restored.generatedAt);
           }
         } catch {
           // 老版本主程序没有这个端点：当作没有缓存，走网络
@@ -656,6 +734,28 @@ export function WorkshopPanel() {
     const timer = window.setInterval(() => void load(true), 15_000);
     return () => window.clearInterval(timer);
   }, [uploadOpen, pendingSubs, load]);
+
+  /**
+   * 面板**开着**的时候也要看到新清单（2026-11-28 用户原话：「面板不会自动更新最新插件信息」）。
+   *
+   * 上一条轮询只在「上传弹窗开着且有 pending」时挂，其余时候清单是死的：别人合并了新插件，
+   * 用户得点刷新或重开面板才看得见。这里补一条 5 分钟的兜底，三条约束：
+   * ① 只在 `visible` 时拉 —— 面板失焦即藏（见 `api.ts` 的失焦守位），藏着还空转只是白烧流量；
+   * ② 已有更密的 pending 轮询时不叠加（条件与上一条互斥）；
+   * ③ 已经挂着错误条时不再自动重试 —— 断网期间每 5 分钟刷一条红条只是噪音，
+   *    用户点「刷新」或重开面板都会立刻重试，不需要后台替他反复撞墙。
+   */
+  useEffect(() => {
+    if (uploadOpen && pendingSubs > 0) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      // 失败退避：退避期内跳过（别把红条刷成噪音），退避期过了**必须**再试一次
+      // —— 早期版本这里写的是「有 error 就跳过」，一次断网就能把它永久打死。
+      if (!shouldAutoRefresh(Date.now(), lastFailAt.current, error !== null)) return;
+      void load(true);
+    }, IDLE_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [uploadOpen, pendingSubs, error, load]);
 
   // 首次温馨提醒：localStorage 记忆已读（方案 §7.3 第 1 条）
   const [bannerSeen, setBannerSeen] = useState(() => {
@@ -877,7 +977,13 @@ export function WorkshopPanel() {
 
       <div className="ws-meta">
         <span className="ws-tabular">{t("count", { count: visible.length })}</span>
-        {fetchedAt && <span>· {ago(fetchedAt, locale)}</span>}
+        {/* 「更新于」= 清单自己的生成时间（`ago()` 吃秒，见 `manifestSeconds`）；
+            拿不到 generatedAt 才回落本机拉取时间（老缓存 / 老格式，不报错、不白屏） */}
+        {fetchedAt && <span>· {ago(manifestSeconds(generatedAt, fetchedAt), locale)}</span>}
+        {/* 清单陈旧要**看得见**：聚合卡在 `chore(index):` PR 上时，界面不该继续装没事 */}
+        {generatedAt !== null && Date.now() - generatedAt > STALE_HINT_MS && (
+          <span className="ws-notice">{t("updatedStaleHint")}</span>
+        )}
         <button className="ws-refresh" onClick={() => void load(true)} disabled={loading}>
           <RefreshCw size={13} strokeWidth={1.5} className={loading ? "ws-spin" : undefined} />
           {t("refresh")}

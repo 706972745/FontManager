@@ -19,7 +19,9 @@ export function SnapshotBar({ name }: { name: string }) {
   const applying = useFontStore((s) => s.applyBusy);
   const addActiveToSnapshot = useFontStore((s) => s.addActiveToSnapshot);
   const removeMissingFromSnapshot = useFontStore((s) => s.removeMissingFromSnapshot);
-  const deleteSnapshot = useFontStore((s) => s.deleteSnapshot);
+  // L-01：真删前先过确认框，所以这里取的是 `requestDeleteSnapshot`（底层 `deleteSnapshot`
+  // 只由确认分支调用，行为和 2.8.9 一致）
+  const requestDeleteSnapshot = useFontStore((s) => s.requestDeleteSnapshot);
   const exportSnapshot = useFontStore((s) => s.exportSnapshot);
 
   const snap = snapshots.find((sn) => sn.name === name);
@@ -103,9 +105,12 @@ export function SnapshotBar({ name }: { name: string }) {
         {t("menu.exportSnapshot")}
       </button>
       <button
-        data-hint="hint.clearSnapshot"
+        // L-01：这里原来挂的是 `hint.clearSnapshot`（「清空快照内所有字体」），
+        // 而按钮显示的是「删除快照」、点了也是真删 —— 三个信号互相矛盾。
+        // 现在文案、提示、动作三者一致，且真删之前先过确认框。
+        data-hint="hint.deleteSnapshot"
         className="snapshot-btn snapshot-danger"
-        onClick={() => void deleteSnapshot(name)}
+        onClick={() => requestDeleteSnapshot(name)}
       >
         <Trash2 size={13} strokeWidth={1.5} />
         {t("menu.deleteSnapshot")}

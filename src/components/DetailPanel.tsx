@@ -959,6 +959,8 @@ function TagEditor({
       )}
       <div className="tag-input">
         <BlinkCaretInput
+          // L-03：全局 T 键按这个 id 找输入框（侧栏标签空态的「按 T」提示靠它兑现）
+          id="detail-tag-input"
           fieldClassName="tag-field"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
