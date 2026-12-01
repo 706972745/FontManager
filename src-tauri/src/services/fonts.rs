@@ -260,7 +260,7 @@ fn refresh_active(store: &Store, paths: &[String]) -> usize {
         return 0;
     }
     let want: HashSet<String> = paths.iter().map(|p| norm(p)).collect();
-    // 锁序 store.0 → cache()，与 `snapshot::apply` 一致（它持 state 锁读 `snapshot_faces()`），
+    // 锁序 store.0 → cache()，与 `snapshot::apply_with` 一致（它持 state 锁读 `snapshot_faces()`），
     // 不引入反向持锁。
     let Ok(state) = store.0.lock() else {
         return 0;

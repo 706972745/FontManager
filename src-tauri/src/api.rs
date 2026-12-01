@@ -525,6 +525,10 @@ fn perm_for(method: &str, path: &str) -> Option<&'static str> {
         _ if p.starts_with("/collections") => Some("write:curation"),
 
         "GET" if p == "/snapshots" => Some("read:snapshot"),
+        // 读单个快照是**读**：2.9.2 加这个端点时漏了这一条，落到下面的兜底变成
+        // write:snapshot，于是「只想导出一份快照」也要过「重大操作」授权 ——
+        // 实机上表现为勾了插件、用握手令牌仍然 403。GET 必须排在兜底之前。
+        "GET" if p.starts_with("/snapshots/") => Some("read:snapshot"),
         _ if p.starts_with("/snapshots") => Some("write:snapshot"),
         "GET" if p == "/curation" => Some("read:curation"),
         _ if p.starts_with("/curation") => Some("write:curation"),
@@ -4009,6 +4013,34 @@ mod tests {
                     "{method} {path} 没有登记权限 —— perm_for 会默认放行，受限令牌也能打通。\
                      要么在 perm_for 里补一条，要么显式加进 EXEMPT"
                 ),
+            }
+        }
+    }
+
+    /// 所有 `GET` 路由都不许要写权限。
+    ///
+    /// 2.9.2 实机踩到的：新加的 `GET /api/v1/snapshots/{name}` 没有专门规则，落进
+    /// `/snapshots` 的前缀兜底，拿到 `write:snapshot`。后果是「只想读一份快照导出用」
+    /// 也要过「重大操作」授权 —— 用户看到的就是「勾了插件、用握手令牌还是 403」。
+    ///
+    /// 逐条断言看不出来（每条单独看都「有权限、能跑」），得用横切规则一网打尽：
+    /// 读操作要写权限，本身就是错的。
+    #[test]
+    fn get_routes_never_require_write_perms() {
+        for d in ROUTE_DOCS.iter().filter(|d| d.method == "GET") {
+            let concrete = d
+                .path
+                .replace("{name}", "x")
+                .replace("{id}", "1")
+                .replace("{family}", "某字族")
+                .replace("{kind}", "python");
+            if let Some(perm) = perm_for("GET", &concrete) {
+                assert!(
+                    !perm.starts_with("write:"),
+                    "GET {} 是读操作，却要写权限「{perm}」—— 会在「重大操作」那道闸上被拦，\
+                     表现成「明明有权限却 403」",
+                    d.path
+                );
             }
         }
     }

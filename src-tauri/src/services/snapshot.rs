@@ -270,11 +270,10 @@ fn run_apply(
     })
 }
 
-pub fn apply(store: &Store, name: &str) -> Result<ApplyReport, String> {
-    apply_with(store, name, ApplyMode::Switch)
-}
-
-/// 应用快照（可指定 switch / merge）。
+/// 应用一整套快照（`switch` 或 `merge`，见 [`ApplyMode`]）。
+///
+/// 2.9.2 之前这里叫 `apply`、只有 switch 一种语义，插件的「合并到当前」做不出来。
+/// 现在两个入口（快照 / 分组）都走 [`run_apply`]，模式由调用方给。
 pub fn apply_with(store: &Store, name: &str, mode: ApplyMode) -> Result<ApplyReport, String> {
     let snap = get(store, name)?;
     let keys: HashSet<String> = snap.entries.iter().map(|e| e.key.clone()).collect();
