@@ -2,6 +2,35 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-12-01 · 2.9.0 全量测试收口与发版
+
+**来源**：用户 2026-11-30 指令「完整测试各功能与按键、动效、交互、边框、速览；bug 全部修复；上传 GitHub；版本升 2.9.0」，
+2026-12-01 追加「重新测试确认是否真是 bug」「不要只单测」并报「速览界面里分类标签点了没反应」。
+
+**做了什么**：547 条用例分五批复核（A–B / C / D–E / F–G / X），29 条 FAIL 逐条处置；
+对第一轮 5 条「最值得修」做证伪复核，确认 3 真 2 假（收起条点击、`quickbarAutoHide` 落盘均撤回）；
+修复 5 条真实缺陷：确认框键盘穿透、标签/分组右键绕过确认链、速览标签筛选失效、图钉语义、
+编辑卡抢焦点；补 10 条契约测试并翻转 D-060/D-063/B-022/A-026 四处过期断言。
+
+**涉及文件**：`src/lib/modalLayer.ts`、`src/components/QuickBar.tsx`、`src/components/TagDock.tsx`、`src/app.css`、
+`src/state/fontStore.ts`、`tests/round2ShellFixes.test.ts`、`tests/batchAWindowContract.test.ts`、
+`tests/batchBQuickbarContract.test.ts`、`tests/batchDE_contract.test.ts`、`tests/tagDeleteConfirm.test.ts`、
+`CHANGELOG.md`、`STATE.md`、`docs/qa/2.9.0-acceptance.md`、`docs/qa/round2/*`、任务卡 `2026-12-01-qa-2-9-0-fixes`
+
+**自检**：G1 `OK` · G2 `✓ built` · G3 `1051/1050/0/1` · G4 `Finished` · G5 `361 passed / 0 failed / 16 ignored` ·
+G6 `FAIL 0 · WARN 2` · G7 `on` · M2/M3 `PASS` · M6 `PASS` · M10 81 行 · M11 无失效 · spec 通过
+
+**踩到的坑（留给下一次）**
+
+1. **「点不动」先看有没有全局捕获监听**：速览收起条被前两轮判成「鼠标点不开」，实际 `useQuickbarDock`
+   在 document 捕获阶段就把点击转成 `expand()`。只看组件自身的事件绑定会得出反向结论。
+2. **同一筛选有两个实现就一定会分叉**：完整界面走 `selectVisibleFamilies`，速览手写一份，
+   于是 `tagFilter` 只在一边生效。新增筛选维度必须同时改两处，并在测试里断言「两边都读」。
+3. **别把「没落盘」当 bug**：`quickbarAutoHide` 不落盘是导览依赖的不变量（`tourQuickbar.ts:69`），
+   加进 `setPrefs` 会让导览临时值被 600ms 防抖写死。
+4. **`touch src-tauri/src/lib.rs` 才能让 tauri-build 重新嵌入 `dist/`**：只跑 `npm run build` 后
+   `cargo build` 会报「Finished in 1.9s」并沿用旧前端，真机看到的还是上一版。
+
 ## 2026-11-30 · 插件中心文案与上传文档对齐现状（面板 1.4.9）
 
 **来源**：用户截图指出上传弹窗仍写「不收脚本宿主（bat/cmd/ps1/sh/vbs）」，要求插件中心提示与上传文档一并更新。

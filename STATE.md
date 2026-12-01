@@ -1,41 +1,46 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-11-30 23:38（插件中心文案/文档对齐现状，面板 1.4.9 上线）
+> 最后更新：2026-12-01 09:20（2.9.0 全量测试收口，准备发版）
 
 ## 任务
 
-1. ~~插件中心放开随包文件类型~~ ✅（见下「上一轮」）
-2. 本轮：按用户截图，把插件中心所有提示文案与上传文档从「不收脚本宿主 / AI 审核 / 等维护者合并」等老口径改为现状（入口五后缀、随包只拒 6 类、自动校验不审计代码、校验通过自动合并），面板发 1.4.9。
+用户 2026-11-30 指令：完整测试 FontManager 的功能、按钮、动效、交互、边框、速览界面 → 出测试文档 →
+分批测完 → 修完所有 bug → 版本升 2.9.0 → 上传两个 GitHub 仓库（无需确认）。
+2026-12-01 追加：复核结论是否真是 bug；不要只单测；报「速览界面里分类标签点了没反应」。
 
 ## 现状
 
-- 本仓改动完成并过门禁，已推私有仓 `f6b3da8`、公开仓 `7834632`（`public→main`）。
-- registry 仓 `Manager-Workshop/main`：`c551db3`（校验脚本）→ `1d1aa3f`（meta 1.4.8）→ `93b24cf`（README 上传链路）→ `1a2cc15`（meta 1.4.9）。
-- 面板：release `v1` 的 `panel-fm.zip` = 177,241 B / sha256 `d2289155…`（1.4.9），客户端 meta 已返回 1.4.9，`Sync panel-fm-meta` success。
-- 现有 3 个插件在新规则下全部通过（本地 `validate_plugins.py --root .`）。
-- 顺带发现：公开仓 `src/workshop/*` 长期停在 `8670ab8`（fork 同步 / 上传闸门等后续提交从未镜像），本次已随公开提交追上 main。
+- 547 条用例已全量复核（A–B / C / D–E / F–G / X 五份报告在 `docs/qa/round2/`）。
+- 真实产品缺陷 5 条，全部修复；误报 2 条已撤回（收起条点击、`quickbarAutoHide` 落盘）。
+- 前端测试 1051 条 / 1050 pass / 0 fail / 1 skipped；`npm run build` 通过；
+  `cargo check --locked --all-targets` 与 `cargo test --lib`（361/0/16）通过；G1 OK。
+- 版本四处 = 2.9.0，`CHANGELOG.md` 有 `[2.9.0]` 段；验收报告 `docs/qa/2.9.0-acceptance.md` 已写。
+- **未提交**：全部改动仍在工作区（62 个改动/新增条目）。
 
 ## 已完成
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| registry 校验规则改拒绝名单 | ✅ 本地 | `validate_plugins.py` `DENIED_EXT` 6 类；`ALLOWED_EXT` 残留 0 |
-| registry 自测 | ✅ | `2 正例 + 19 反例 + 3 归属 + 4 聚合`，EXIT 0 |
-| 面板同口径 | ✅ | `DENIED_EXTS` + `uploadRefusedExt`（9 语言 178 键齐） |
-| 单测 | ✅ | `tests/workshopUploadLang.test.ts` 5/5 |
-| 文档 | ✅ | `docs/PLUGINS.md` 新章 + 共用库口径 + registry README 规则表 |
-| 门禁 | ✅ | G1 OK；G2 ✓5.46s；G3 662/661/0/1；G4 2m05s；G5 361/0/16；G6 FAIL0/WARN2；G7 on；M1 8 文件；M2/M3 PASS；M6 PASS；M10 81；M11 92/0；spec 五条全过 |
+| 功能清单 / 测试方案 | ✅ | `docs/qa/feature-inventory-2.9.0.md`（441 交互点）、`test-plan-2.9.0.md`（547 条） |
+| 五批复核 | ✅ | `docs/qa/round2/batch-*.md` |
+| 证伪复核 | ✅ | `docs/qa/round2/verify-qa.md` / `verify-eng.md` / `lead-summary.md` |
+| 缺陷修复 | ✅ | 确认框穿透、右键确认链、速览标签筛选、图钉语义、编辑卡焦点 |
+| 回归 | ✅ | 1051/1050/0/1；Rust 361/0/16 |
+| 真机观察 | 部分 | 主窗渲染、边框圆角、速览收起/展开、完整界面标签筛选 |
 
 ## 已做决策
 
-1. 随包文件由「白名单」翻成「拒绝名单」，只拒 6 类（快捷方式 / 安装器 / 注册表脚本）；理由是 `.exe` 早已允许，再按后缀拦数据文件只剩误伤。
-2. 入口不放宽：仍只认主程序能启动的 `.py` / `.js` / `.mjs` / `.cjs` / `.exe`；`.dll` 只能随包。
-3. 面板版本 1.4.8（> 1.4.7，客户端按 version 比较才会更新）。
+1. 第 2 条（收起条点不开）判误报并撤回：`useQuickbarDock` 的全局 pointerdown 已负责展开。
+2. 第 5 条（贴顶收起落盘）判非缺陷并撤回：导览依赖「只在内存」这条不变量。
+3. 图钉只翻图标、可访问名固定：按状态换 `aria-label` 违反 APG 且与 `aria-pressed` 重复播报。
+4. 速览标签筛选按 `familyHasTag` 交集修，与完整界面同口径。
+5. 自动化项 463/463 全绿；84 条人工项本环境只能执行 5 条，**不宣称 99%**。
 
 ## 待办
 
-1. ~~registry 推送 + 面板发布~~ ✅ 已完成（上面「现状」）。
-2. 真机复验（可选）：打开插件中心 → 刷新面板，确认版本变 1.4.8；拖一个带 `.pyd` 的插件，上传前不该再报「类型不在白名单」。没有权限时用 `E:/Users/87557/文档/wordbuddy/软件迭代/_tmp/workshop-registry-upload-rules.patch` 手工打（`git apply`，含 3 文件）。
-2. ~~推送本仓~~ ✅ 私有 `f6b3da8`；公开 `7834632`（`public→main`，黑名单 0 命中）。
-3. 机器陷阱：`core.quotepath` 需为 `false`，否则 `check-scope.sh`（M1）把中文路径输出成八进制转义 → 误判越界（已在 `docs/多软件共用插件库.md` 这种中文名下实测踩到）。
+1. 提交私有仓 `main`（显式文件列表）并 push。
+2. `public` 分支同步白名单内容 → 黑名单 grep 必须为空 → push 公开仓。
+3. `git tag v2.9.0` → push tag → `release.yml` 构建 NSIS+MSI 并发布 Release。
+4. 记录两仓 SHA、Actions run URL、Release 资产。
+5. 用户真机补验 79 条人工项（托盘 / 热键 / 单实例 / 拖放 / 输入法 / DWM）。
