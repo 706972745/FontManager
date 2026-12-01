@@ -2,6 +2,29 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-12-01 · 本地 API 补齐右键菜单动作 + 面板 1.5.1/1.5.2
+
+**来源**：用户给 `PERMISSION-REQUEST.md`（插件 FM-FONT-SNIFF 的权限申请单）+「将软件所有地方的右键菜单的权限都打开，
+完成后也要更新上传的相关文件和插件中心面板的相关内容和文案」；随后追加「详情弹窗和插件列表要能滚，否则看不到下载/卸载」。
+
+**做了什么**：新增 4 个端点补齐菜单动作 —— `POST /collections/{name}/apply`（switch/merge）、
+`GET /snapshots/{name}`、`POST /snapshots/{name}/clear`、`POST /snapshots/{name}/apply` 支持 `mode`、
+`DELETE /tags/{name}/fonts`（只摘关联）；`services/snapshot.rs` 抽出 `run_apply` + `apply_plan`
+（merge 不清 `to_deactivate`，单测钉住），分组与快照共用一条判定；重大操作 403 文案点明
+「用主令牌时身份算 api，插件应使用握手 apiToken」；面板补 `DANGEROUS_PERMS` 与写类权限提示（9 语言），
+再修 `.ws-grid` 缺 `min-height: 0` 与详情弹窗整块裁切（新增可滚 `.ws-detail-body`）。
+
+**涉及文件**：`src-tauri/src/api.rs`、`src-tauri/src/services/snapshot.rs`、`src/workshop/{App.tsx,UploadDialog.tsx,panel.css,upload.ts,i18n.ts}`、
+`tests/{workshopPermsSync,workshopPanelMeta}.test.ts`、`tools/panel-meta.mjs`、`README.md`、`docs/PLUGINS.md`、
+`CHANGELOG.md`、`docs/qa/2.9.2-menu-api.md`、`docs/qa/2.9.2-panel-perms.md`、任务卡 `2026-12-01-panel-perms-25`、`STATE.md`
+
+**自检**：G1 OK · G2 ✓ 5.75s · G3 `1061/1060/0/1` · G4 Finished · G5 `362 passed / 16 ignored` ·
+G6 `FAIL 0` · G7 on · M1 通过 16 文件 · M2/M3 PASS · M6 PASS · M15 slow（S1/S3/S5/S6/S7）· spec 通过
+
+**发布**：面板 1.5.1（180106 B / c8ea70bd）→ 1.5.2（180120 B / dbe241fe），均已替换 release `v1` 资产并同步仓根 meta。
+
+**坑**：flex 子项 `min-height: auto` 会让 `overflow-y: auto` 失效 —— 表现为「滚轮没反应」，别去查滚动条样式。
+
 ## 2026-12-01 · 插件中心上传权限 10 → 25 项（面板 1.5.0）
 
 **来源**：用户报障「插件中心上传的权限，增加到最新权限，有些已经明明有的权限却显示没有，害的上传不了插件」，

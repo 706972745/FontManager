@@ -23,6 +23,7 @@ import {
   canMaintain,
   createUploadGate,
   deletePluginsDirect,
+  DANGEROUS_PERMS,
   ForkBehindError,
   forkHeadSha,
   GhError,
@@ -1484,6 +1485,11 @@ export function UploadDialog({
                     );
                   })}
                 </div>
+                {/* 勾了「写」类权限就得说清后面还有一道闸：装好不等于能改，
+                    用户还要在设置里按插件单独授权，否则插件拿到的是 403。 */}
+                {active.form.permissions.some((p) =>
+                  (DANGEROUS_PERMS as readonly string[]).includes(p),
+                ) && <div className="ws-up-perm-note">{t("fPermsDanger")}</div>}
               </div>
 
               {activeIssues.length > 0 && (

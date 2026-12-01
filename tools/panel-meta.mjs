@@ -36,7 +36,7 @@ const VERSION_RE = /^\d+\.\d+\.\d+$/;
  * 想彻底去掉它得让构建脚本去读 release 列表，那要联网，而构建不该依赖网络。
  * 忘了抬的后果不是"发错版本"，而是"下一个版本号被一个不存在的旧版挡住" —— 会当场报错，不会静默。
  */
-export const HIGHEST_PUBLISHED = "1.5.0";
+export const HIGHEST_PUBLISHED = "1.5.1";
 
 /**
  * GitHub 令牌的**特征前缀**（ghp_/gho_/ghu_/ghs_ = 各类 PAT/OAuth/App 令牌，

@@ -327,6 +327,9 @@ body {
 /* ── 卡片网格 ──────────────────────────────────────────────────────── */
 .ws-grid {
   flex: 1;
+  /* flex 子项的 min-height 默认是 auto：不给 0，网格会被内容撑高，
+     再被 .ws-view 的 overflow:hidden 裁掉 —— 表现就是「插件一多，后面的看不到也滚不动」。 */
+  min-height: 0;
   overflow-y: auto;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -476,6 +479,19 @@ body {
   border-radius: var(--ws-radius-panel);
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
   overflow: hidden;
+}
+
+/* 详情弹窗的内容区：头（标题）与尾（下载/卸载）固定，中间这条自己滚。
+   长插件光权限就有十几行 + 文件清单，没有这一层时底部按钮会被 max-height 裁掉。 */
+.ws-detail-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  /* 滚动条槽位 10px 已经留好了，这里只补一点呼吸位，别让文字贴着发丝线 */
+  padding-right: 2px;
 }
 
 .ws-detail-head {
@@ -658,7 +674,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 160px;
+  max-height: 320px;
   overflow-y: auto;
 }
 
@@ -1568,6 +1584,18 @@ body {
   min-width: 0;
   font-size: var(--ws-fs-10);
   color: var(--ws-text-3);
+}
+
+/* 勾了「写」类权限后的补充说明：装好 ≠ 能改，还要用户单独授权。
+   用告警色而不是普通灰字 —— 这正是「声明了 write:fonts 却一直 403」的来源。 */
+.ws-up-perm-note {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: var(--ws-fs-10);
+  line-height: 1.5;
+  color: var(--ws-warn-text, #8a5a00);
+  background: var(--ws-warn-bg, rgba(255, 176, 32, 0.12));
 }
 
 /* 匿名勾选框「点不动的原因」：用告警色，别跟普通说明混在一起 ——

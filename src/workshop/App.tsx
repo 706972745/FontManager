@@ -1074,6 +1074,10 @@ export function WorkshopPanel() {
                 </button>
               </div>
 
+              {/* 内容区单独滚动：权限 + 文件清单在长插件上会把底部按钮顶出可视区，
+                  用户既看不到「下载」也点不到「卸载」（2026-12-01 报障）。
+                  头尾固定、中间滚动 —— 与主程序详情面板同一套做法。 */}
+              <div className="ws-detail-body">
               {detail.detail && <p className="ws-detail-desc">{detail.detail}</p>}
 
               {/* 运行时缺失提示（M1 只出文案，自动下载在 M4） */}
@@ -1133,6 +1137,8 @@ export function WorkshopPanel() {
                   </ul>
                 </div>
               )}
+
+              </div>
 
               <div className="ws-detail-foot">
                 <span className="ws-mono ws-source">

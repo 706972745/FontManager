@@ -518,6 +518,10 @@ fn perm_for(method: &str, path: &str) -> Option<&'static str> {
         "GET" if p == "/tag-groups" => Some("read:curation"),
         _ if p.starts_with("/tag-groups") => Some("write:curation"),
         "GET" if p == "/collections" => Some("read:curation"),
+        // 分组应用（切换 / 合并）动的是系统字体启用状态：按 write:fonts 算，且属重大操作。
+        // 必须排在前缀规则前面，否则会被 write:curation 吃掉 —— 那等于给了插件绕过
+        // 「重大操作」两道闸的写系统字体能力。
+        "POST" if p.starts_with("/collections/") && p.ends_with("/apply") => Some("write:fonts"),
         _ if p.starts_with("/collections") => Some("write:curation"),
 
         "GET" if p == "/snapshots" => Some("read:snapshot"),
@@ -668,10 +672,19 @@ fn dangerous_gate(scope: &Scope, headers: &axum::http::HeaderMap) -> Result<(), 
     if client_allowed(&cfg, &who) {
         return Ok(());
     }
+    // 用主令牌调进来时身份一律算 `api`：此时「按插件 ID 勾选」永远不会命中 ——
+    // 2026-12-01 的真实报障就是「明明勾了 FM-FONT-SNIFF，还是 403，报错里写着 api」。
+    // 这条错误必须自己把原因说清，否则用户只会一遍遍重勾同一个插件。
+    let hint = if who == "api" {
+        "（这次请求用的是主令牌 data/api.json，身份按「api」算；插件应该用启动握手时下发的 apiToken，\
+         主令牌只给本机脚本用）"
+    } else {
+        ""
+    };
     Err(fail(
         StatusCode::FORBIDDEN,
         format!(
-            "「{who}」没有重大操作授权 —— 到 设置 → 本地 API →「允许谁做重大操作」里单独勾选它"
+            "「{who}」没有重大操作授权 —— 到 设置 → 本地 API →「允许谁做重大操作」里单独勾选它{hint}"
         ),
     ))
 }
@@ -744,6 +757,7 @@ const ROUTE_DOCS: &[RouteDoc] = &[
     RouteDoc { method: "GET", path: "/api/v1/tags", summary: "字族 → 标签 与标签颜色/分组" },
     RouteDoc { method: "PUT", path: "/api/v1/tags/{name}", summary: "改标签颜色 / 分组 / 改名" },
     RouteDoc { method: "DELETE", path: "/api/v1/tags/{name}", summary: "删除标签（摘掉所有关联）" },
+    RouteDoc { method: "DELETE", path: "/api/v1/tags/{name}/fonts", summary: "从所有字体移除该标签（标签本身保留）" },
     RouteDoc { method: "GET", path: "/api/v1/tag-groups", summary: "标签分组列表" },
     RouteDoc { method: "POST", path: "/api/v1/tag-groups", summary: "新建标签分组" },
     RouteDoc { method: "PUT", path: "/api/v1/tag-groups/{name}", summary: "改标签分组：改名 / 颜色" },
@@ -752,11 +766,14 @@ const ROUTE_DOCS: &[RouteDoc] = &[
     RouteDoc { method: "POST", path: "/api/v1/collections", summary: "新建 / 整份覆盖字体分组" },
     RouteDoc { method: "PUT", path: "/api/v1/collections/{name}", summary: "改字体分组：成员 / 改名" },
     RouteDoc { method: "DELETE", path: "/api/v1/collections/{name}", summary: "删除字体分组" },
+    RouteDoc { method: "POST", path: "/api/v1/collections/{name}/apply", summary: "应用分组：mode=switch 切换 / merge 合并（形同右键菜单）" },
     // 快照 / 整理
     RouteDoc { method: "GET", path: "/api/v1/snapshots", summary: "方案快照列表" },
     RouteDoc { method: "POST", path: "/api/v1/snapshots", summary: "新建方案快照" },
+    RouteDoc { method: "GET", path: "/api/v1/snapshots/{name}", summary: "读单个快照的完整条目（导出 / 复制用）" },
     RouteDoc { method: "DELETE", path: "/api/v1/snapshots/{name}", summary: "删除方案快照" },
-    RouteDoc { method: "POST", path: "/api/v1/snapshots/{name}/apply", summary: "应用方案快照" },
+    RouteDoc { method: "POST", path: "/api/v1/snapshots/{name}/apply", summary: "应用方案快照：mode=switch 切换 / merge 合并" },
+    RouteDoc { method: "POST", path: "/api/v1/snapshots/{name}/clear", summary: "清空快照里的字体（快照本身保留）" },
     RouteDoc { method: "GET", path: "/api/v1/curation", summary: "读整理数据（标签/备注/评分/收藏/分组）" },
     RouteDoc { method: "PUT", path: "/api/v1/curation/rating", summary: "设置评分" },
     RouteDoc { method: "PUT", path: "/api/v1/curation/favorite", summary: "设置收藏" },
@@ -825,19 +842,28 @@ fn routes() -> Router<Arc<Hub>> {
         // 2.5：标签 / 标签分组 / 字体分组
         .route("/api/v1/tags", get(list_tags))
         .route("/api/v1/tags/{name}", put(update_tag).delete(delete_tag))
+        // 2.9.2：右键菜单「从所有字体移除该标签」（标签本身保留）
+        .route(
+            "/api/v1/tags/{name}/fonts",
+            axum::routing::delete(purge_tag_fonts),
+        )
         .route("/api/v1/tag-groups", get(list_tag_groups).post(create_tag_group))
         .route("/api/v1/tag-groups/{name}", put(update_tag_group).delete(delete_tag_group))
         .route("/api/v1/collections", get(list_collections).post(create_collection))
         .route("/api/v1/collections/{name}", put(update_collection).delete(delete_collection))
+        // 2.9.2：右键菜单「切换到此分组 / 合并到当前」的接口形态（switch / merge）
+        .route("/api/v1/collections/{name}/apply", post(apply_collection_api))
         .route(
             "/api/v1/snapshots",
             get(list_snapshots).post(create_snapshot),
         )
         .route(
             "/api/v1/snapshots/{name}",
-            axum::routing::delete(delete_snapshot),
+            get(get_snapshot).delete(delete_snapshot),
         )
         .route("/api/v1/snapshots/{name}/apply", post(apply_snapshot))
+        // 2.9.2：右键菜单「清空快照」（保留快照，只清条目）
+        .route("/api/v1/snapshots/{name}/clear", post(clear_snapshot))
         .route("/api/v1/curation", get(get_curation))
         .route("/api/v1/curation/rating", put(set_rating))
         .route("/api/v1/curation/favorite", put(set_favorite))
@@ -1355,7 +1381,50 @@ async fn delete_snapshot(
     }
 }
 
+async fn get_snapshot(
+    State(hub): State<Arc<Hub>>,
+    Extension(scope): Extension<Scope>,
+    AxPath(name): AxPath<String>,
+) -> Response {
+    if let Err(r) = need(&scope, "read:snapshot") {
+        return r;
+    }
+    match snapshot::get(&hub.store, &name) {
+        Ok(snap) => Json(json!({ "ok": true, "snapshot": snap })).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+/// `POST /snapshots/{name}/apply` 的请求体（可省略）。
+///
+/// 旧调用方不带 body → 默认 `switch`，与 2.9.1 及以前的行为一字不差；
+/// 要「合并到当前」就传 `{"mode":"merge"}`（对应右键菜单的「合并到当前」）。
+#[derive(Deserialize, Default)]
+struct ApplyBody {
+    #[serde(default)]
+    mode: Option<snapshot::ApplyMode>,
+}
+
 async fn apply_snapshot(
+    State(hub): State<Arc<Hub>>,
+    Extension(scope): Extension<Scope>,
+    AxPath(name): AxPath<String>,
+    body: Option<Json<ApplyBody>>,
+) -> Response {
+    if let Err(r) = need(&scope, "write:snapshot") {
+        return r;
+    }
+    let mode = body.and_then(|b| b.0.mode).unwrap_or_default();
+    let store = hub.store.clone();
+    let res = tokio::task::spawn_blocking(move || snapshot::apply_with(&store, &name, mode)).await;
+    match res {
+        Ok(Ok(rep)) => Json(json!({ "ok": true, "report": rep, "mode": mode })).into_response(),
+        Ok(Err(e)) => map_err(e),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+async fn clear_snapshot(
     State(hub): State<Arc<Hub>>,
     Extension(scope): Extension<Scope>,
     AxPath(name): AxPath<String>,
@@ -1363,10 +1432,31 @@ async fn apply_snapshot(
     if let Err(r) = need(&scope, "write:snapshot") {
         return r;
     }
+    match snapshot::clear(&hub.store, &name) {
+        Ok(snap) => Json(json!({ "ok": true, "snapshot": snap })).into_response(),
+        Err(e) => map_err(e),
+    }
+}
+
+/// 分组应用（右键菜单「切换到此分组 / 合并到当前」）。
+///
+/// 它动的是系统字体启用状态，权限按 `write:fonts` 算（重大操作，两道闸都要过），
+/// 不是 `write:curation` —— 见 [`perm_for`] 里那条必须排在前缀规则之前的分支。
+async fn apply_collection_api(
+    State(hub): State<Arc<Hub>>,
+    Extension(scope): Extension<Scope>,
+    AxPath(name): AxPath<String>,
+    body: Option<Json<ApplyBody>>,
+) -> Response {
+    if let Err(r) = need(&scope, "write:fonts") {
+        return r;
+    }
+    let mode = body.and_then(|b| b.0.mode).unwrap_or_default();
     let store = hub.store.clone();
-    let res = tokio::task::spawn_blocking(move || snapshot::apply(&store, &name)).await;
+    let res =
+        tokio::task::spawn_blocking(move || snapshot::apply_collection(&store, &name, mode)).await;
     match res {
-        Ok(Ok(rep)) => Json(json!({ "ok": true, "report": rep })).into_response(),
+        Ok(Ok(rep)) => Json(json!({ "ok": true, "report": rep, "mode": mode })).into_response(),
         Ok(Err(e)) => map_err(e),
         Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -2351,6 +2441,41 @@ async fn delete_tag(
         Err(r) => return r,
     };
     let removed = store::delete_tag_in_state(&mut state, &tag);
+    if let Err(e) = store::save(&state) {
+        return map_err(e);
+    }
+    ok_json(json!({ "ok": true, "tag": tag, "removed": removed }))
+}
+
+/// `DELETE /tags/{name}/fonts` —— 右键菜单的「从所有字体移除」。
+///
+/// 与 `DELETE /tags/{name}` 的区别就一条：**标签定义与颜色/分组保留**，只摘掉关联。
+/// 界面上这两个是不同按钮（D-063 把两者拆开后一直没给插件出口）。
+async fn purge_tag_fonts(
+    State(hub): State<Arc<Hub>>,
+    Extension(scope): Extension<Scope>,
+    AxPath(name): AxPath<String>,
+) -> Response {
+    if let Err(r) = need(&scope, "write:curation") {
+        return r;
+    }
+    let tag = name.trim().to_string();
+    if tag.is_empty() {
+        return fail(StatusCode::BAD_REQUEST, "标签名不能为空");
+    }
+    let mut state = match lock_state(&hub) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    if !state.tag_meta.contains_key(&tag) && !state.tags.values().flatten().any(|t| t == &tag) {
+        return fail(StatusCode::NOT_FOUND, format!("没有名为「{tag}」的标签"));
+    }
+    let mut removed = 0usize;
+    for list in state.tags.values_mut() {
+        let before = list.len();
+        list.retain(|t| t != &tag);
+        removed += before - list.len();
+    }
     if let Err(e) = store::save(&state) {
         return map_err(e);
     }

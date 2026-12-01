@@ -718,8 +718,8 @@ below mirrors it, grouped by domain:
 | fonts (write) | `POST /fonts/activate` `POST /fonts/deactivate` `POST /fonts/scan` · `POST /fonts/apply` · `POST /fonts/install` `POST /fonts/uninstall` | `write:fonts` · `write:apply` · `write:library` |
 | library | `GET /library` · `POST /library/dedupe` `POST /library/restore-deduped` | `read:library` · `write:library` |
 | trash | `GET /trash` · `POST /trash/restore` `DELETE /trash/{id}` `DELETE /trash` | `read:trash` · `write:trash` |
-| tags / groups / collections | `GET /tags` `GET /tag-groups` `GET /collections` · `PUT/DELETE /tags/{name}` `POST/PUT/DELETE /tag-groups[/{name}]` `POST/PUT/DELETE /collections[/{name}]` | `read:curation` · `write:curation` |
-| snapshots | `GET /snapshots` · `POST /snapshots` `DELETE /snapshots/{name}` `POST /snapshots/{name}/apply` | `read:snapshot` · `write:snapshot` |
+| tags / groups / collections | `GET /tags` `GET /tag-groups` `GET /collections` · `PUT/DELETE /tags/{name}` `DELETE /tags/{name}/fonts` `POST/PUT/DELETE /tag-groups[/{name}]` `POST/PUT/DELETE /collections[/{name}]` · `POST /collections/{name}/apply` (`mode=switch\|merge`, needs `write:fonts`) | `read:curation` · `write:curation` · `write:fonts` |
+| snapshots | `GET /snapshots` `GET /snapshots/{name}` · `POST /snapshots` `DELETE /snapshots/{name}` `POST /snapshots/{name}/apply` (`mode=switch\|merge`) `POST /snapshots/{name}/clear` | `read:snapshot` · `write:snapshot` |
 | curation | `GET /curation` · `PUT /curation/{rating,favorite,tags,collection,note}` | `read:curation` · `write:curation` |
 | online | `GET /online/catalogue` `GET /online/families/{id}` `GET /online/hosts` · `POST /online/download` | `read:online` · `write:online` |
 | plugins / runtimes | `GET /plugins` `GET /runtimes` · `POST /plugins/{id}/enable` `POST /plugins/install` · `POST /runtimes/{kind}/download` `DELETE /runtimes/{kind}` | `read:plugins` `read:runtimes` · `write:plugins` · `write:runtimes` |
@@ -1647,7 +1647,7 @@ curl.exe -X POST -H "Authorization: Bearer $($cfg.token)" -H "Content-Type: appl
 | 字体库 | `GET /library` · `POST /library/dedupe` `POST /library/restore-deduped` | `read:library` · `write:library` |
 | 回收站 | `GET /trash` · `POST /trash/restore` `DELETE /trash/{id}` `DELETE /trash` | `read:trash` · `write:trash` |
 | 标签 / 标签分组 / 字体分组 | `GET /tags` `GET /tag-groups` `GET /collections` · `PUT/DELETE /tags/{name}` `POST/PUT/DELETE /tag-groups[/{name}]` `POST/PUT/DELETE /collections[/{name}]` | `read:curation` · `write:curation` |
-| 快照 | `GET /snapshots` · `POST /snapshots` `DELETE /snapshots/{name}` `POST /snapshots/{name}/apply` | `read:snapshot` · `write:snapshot` |
+| 快照 | `GET /snapshots` `GET /snapshots/{name}` · `POST /snapshots` `DELETE /snapshots/{name}` `POST /snapshots/{name}/apply`（`mode=switch\|merge`）`POST /snapshots/{name}/clear` | `read:snapshot` · `write:snapshot` |
 | 整理数据 | `GET /curation` · `PUT /curation/{rating,favorite,tags,collection,note}` | `read:curation` · `write:curation` |
 | 在线库 | `GET /online/catalogue` `GET /online/families/{id}` `GET /online/hosts` · `POST /online/download` | `read:online` · `write:online` |
 | 插件 / 运行时 | `GET /plugins` `GET /runtimes` · `POST /plugins/{id}/enable` `POST /plugins/install` · `POST /runtimes/{kind}/download` `DELETE /runtimes/{kind}` | `read:plugins` `read:runtimes` · `write:plugins` · `write:runtimes` |

@@ -81,6 +81,26 @@ export const PERMS = [
 ] as const;
 
 /**
+ * 主程序 `api.rs` 的 `DANGEROUS_PERMS` —— 勾了这些权限，**装好之后还要用户在
+ * 设置 → 本地 API →「允许谁做重大操作」里按插件单独勾选**，否则插件调用会拿到 403。
+ *
+ * 上传页必须把这件事写在明面上：用户装了插件发现「明明声明了 write:fonts 却 403」，
+ * 会以为是插件坏了（2026-12-01 的真实报障就是这么来的）。同样由同步测试钉住。
+ */
+export const DANGEROUS_PERMS = [
+  "write:fonts",
+  "import",
+  "write:snapshot",
+  "write:library",
+  "write:trash",
+  "write:online",
+  "write:plugins",
+  "write:runtimes",
+  "write:settings",
+  "write:update",
+] as const;
+
+/**
  * registry **拒绝**的随包文件后缀（2026-11-30 起由白名单改成拒绝名单）。
  *
  * 为什么反过来：主程序插件系统对插件目录里的文件类型没有任何限制 —— 只读 `plugin.json`，
