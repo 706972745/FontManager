@@ -2,6 +2,41 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-12-01 · 插件中心上传权限 10 → 25 项（面板 1.5.0）
+
+**来源**：用户报障「插件中心上传的权限，增加到最新权限，有些已经明明有的权限却显示没有，害的上传不了插件」，
+截图红字「权限名不认识：open:external」；追加要求「检查一下是否还有其他权限没有加进去」。
+
+**做了什么**：面板 `PERMS` 从 1.9.x 的 10 项补到与 `api.rs` 一致的 25 项（含顺序），
+9 种语言补 15 条 `perm.*` 说明（135 行），新增 `tests/workshopPermsSync.test.ts` 直接解析 api.rs
+原文比对（含「字典里不许有死键」）；`tools/panel-meta.mjs` 的 `HIGHEST_PUBLISHED` 由过期的 1.4.7
+抬到线上实际最高 1.4.9，并同步更新 `tests/workshopPanelMeta.test.ts` 里写死的版本号；
+面板 1.5.0 打包完成（179371 B，sha `676b3d01…`）。
+
+**逐处盘点（「还有没有漏的」）**：`api.rs PERMS` 25 / `DANGEROUS_PERMS` 10（子集）/ `upload.ts` 25 /
+`i18n.ts` 9×15 / `README.md` 与 `docs/PLUGINS.md` 已是 25 / `src/lib/workshop.ts` 只透传 /
+registry `validate_plugins.py` **仍 10（待授权推送）** / `aggregate_index.py`、`selftest.py` 不硬编码。
+
+**涉及文件**：`src/workshop/upload.ts`、`src/workshop/i18n.ts`、`tests/workshopPermsSync.test.ts`（新）、
+`tests/workshopPanelMeta.test.ts`、`tools/panel-meta.mjs`、`docs/qa/2.9.2-panel-perms.md`（新）、
+任务卡 `2026-12-01-panel-perms-25`、spec `.spec/panel-perms-25`、`STATE.md`
+
+**自检**：G1 `OK` · G2 `✓ built 7.98s` · G3 `1060/1059/0/1` · G4 `Finished`（31.5s）· G6 `FAIL 0 · WARN 2` ·
+G7 `on` · M6 `PASS` · M2/M3 `PASS` · M1 通过 8 文件 · M10 81 · M11 无失效 · M15 slow（S6 权限/S7 规模）· spec 通过
+
+**阻塞（需用户授权）**：本机 PAT 未勾 `Manager-Workshop`，`git push` 403 / API `Resource not accessible`，
+所以「校验器补 25 项」与「面板 1.5.0 资产替换」两步做不了。产物已就绪，拿到写权限后各一条命令。
+
+**踩到的坑（留给下一次）**
+
+1. **两处副本必然漂**：面板 `upload.ts` 与 registry `validate_plugins.py` 各存一份 PERMS，
+   都靠人记着同步 —— 结果一个停在 1.9.x、一个停在 1.9.x。现在 api.rs 是唯一权威，代价是
+   「改 api.rs 会红一条测试」，这正是想要的效果。
+2. **`HIGHEST_PUBLISHED` 会过期**：它靠人手抬，实测落后线上两版（写 1.4.7、线上 1.4.9）。
+   先把常量抬到线上真实值**再**发下一版，否则合法的 1.5.0 会被自己挡住。
+3. **别用 Python 整文件重写带 CRLF 的第三方文件**：一次 `io.open(...,'w',newline='\n')` 把
+   `validate_plugins.py` 全篇换成 LF，diff 从 +17 行炸成 393/376。改这类文件要按字节替换。
+
 ## 2026-12-01 · 2.9.1 移除「修复字体注册表重名」并发版
 
 **来源**：用户 2026-12-01 指令「将这个功能去掉，以后都不需要这个功能了…全面测试最基础最底层的功能…确认没有后按文档发布上传 GitHub，并且 release，版本号为 2.9.1」。
