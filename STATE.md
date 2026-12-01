@@ -1,34 +1,42 @@
 # 当前任务状态
 
 > 草稿纸：任务结束即覆盖清空，不累积。手册附录 F 格式。
-> 最后更新：2026-12-01 17:20（本地 API 补齐右键菜单动作；面板 1.5.2 已发布；主程序未发版）
+> 最后更新：2026-12-01 17:35（2.9.2 发版：本地 API 补齐右键菜单动作 + 面板 1.5.2 + 真机测出的权限 P1）
 
 ## 任务
 
-用户 2026-12-01 报障：插件中心上传页「明明有的权限却显示没有，害得上传不了插件」，
-截图红字「权限名不认识：open:external」；要求补到最新权限，并检查是否还有漏的。
+发 2.9.2：让 `12b687a` 的本地 API 改动真正到用户手上（没有安装包插件就用不了这些端点）。
+用户 17:14 撤回了 `GET /docs/fonts`（设计稿字体反查），已整体回退。
 
-## 现状
+## 本轮内容
 
-- 根因：面板 `src/workshop/upload.ts` 的 `PERMS` 停在 1.9.x 的 10 项，`api.rs` 已是 25 项；
-  勾选框直接 `PERMS.map()`，新权限既不显示，申报了还被判「权限名不认识」。
-- 已改：`PERMS` → 25 项（与 api.rs 同序）；9 种语言各补 15 条 `perm.*`（135 行）；
-  新增 `tests/workshopPermsSync.test.ts`（解析 api.rs 原文比对 + i18n 覆盖 + 无死键）；
-  `tools/panel-meta.mjs` 的 `HIGHEST_PUBLISHED` 1.4.7 → 1.4.9（线上真实值），并同步改了
-  `tests/workshopPanelMeta.test.ts` 里写死的版本号。
-- 门禁：G1 OK · G2 ✓ 7.98s · G3 1060/1059/0/1 · G4 Finished · G6 FAIL 0 · G7 on · M6 PASS ·
-  M2/M3 PASS · M1 通过 8 文件 · M10 81 · M11 无失效 · M15 slow（S6/S7，预期）· spec 通过。
-- 面板 1.5.0 已打包：`panel-fm.zip` 179371 B，sha `676b3d013619c0fe585b19c23af163e2e442f1f4a4e2f8948454d7b3cd071f60`。
+- 新端点 5 个：`POST /collections/{name}/apply`（switch|merge）、`GET /snapshots/{name}`、
+  `POST /snapshots/{name}/clear`、`POST /snapshots/{name}/apply` 支持 `mode`、
+  `DELETE /tags/{name}/fonts`（只摘关联）。
+- **真机测出并修掉 P1**：`GET /snapshots/{name}` 落进 `/snapshots` 前缀兜底 → 被判
+  `write:snapshot` + `dangerous=true`，读个快照也要「重大操作」授权。补 perm 规则 +
+  新增横切测试 `get_routes_never_require_write_perms`（GET 路由不许要 write 权限）。
+- 清理：删 `snapshot::apply` 死代码（2.9.2 改 `apply_with` 后无人调），fonts.rs 注释同步。
+- 面板 1.5.2（滚动修复）已单独发布，不随安装包。
 
-## 已发布
+## 门禁（本轮实测）
 
-- 插件仓 `Manager-Workshop`：`validate_plugins.py` 的 `PERMS` 已到 25 项（直接提交 main，ruleset 对 admin 让步）；
-  临时分支 `perms-25` 已删。仓根 `panel-fm-meta.json` 同步到 1.5.0（sha `b86fadde`）。
-- Release `v1` 资产已替换：`panel-fm.zip` 179371 B / sha `676b3d01…`、`panel-fm-meta.json` 123 B。
-- `HIGHEST_PUBLISHED` 已抬到 1.5.0（下个版本必须 > 1.5.0），测试基线改 1.5.0/1.5.1，8 条断言绿。
+G1 `OK` · G2 `✓ built 6.14s` · G3 `1061/1060/0/1` · G4 `Finished`（13/12，基线同数）·
+G5 `363 passed / 16 ignored` · G6 `FAIL 0 · WARN 2` · G7 `on` · M1 通过（功能卡 5 文件 / 发版卡 7 文件）·
+M2/M3 `PASS` · M6 `PASS` · M10 `81` · M11 `92 引用无失效` · M15 `slow`（S1/S4/S5/S6/S7，预期）· spec 通过
+
+## 真机验证（用户要求「不要只单测」）
+
+debug 版启动 → API `127.0.0.1:49233` → `/health` 回 `2.9.2`、70 条路由；
+5 个新端点权限映射逐个核对；建快照→读→clear→apply merge（0/0）→建分组→apply→
+建标签→`DELETE /tags/{name}/fonts`（removed=1，tagMeta 的 color 保留）→ 全删还原。
+临时改的 `prefs.json` 已从备份还原（API 回到关闭）。
+
+## 发布
+
+（推送后回填两仓 SHA、tag、release run 与资产）
 
 ## 待办
 
-1. 提交本轮收尾改动到 FontManager 两仓（main + public 白名单同步）。
-2. 用户真机复验：重开插件中心 → 面板升 1.5.0 → 上传弹窗权限区 10 行变 25 行，`open:external` 红字消失。
-3. 提醒用户吊销本轮临时 PAT（已在对话里出现过）。
+1. 用户真机复验：装 2.9.2 后，插件用握手 `apiToken` 应在勾选后通过「重大操作」闸。
+2. 那个临时 PAT 仍在有效期（本轮发布又用了），提醒吊销。

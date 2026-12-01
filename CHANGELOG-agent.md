@@ -2,6 +2,40 @@
 
 > 每次 Agent 收工追加一行（日期 + 做了什么 + 涉及文件）。按里程碑轮转，不重写历史。
 
+## 2026-12-01 · 发版 2.9.2（本地 API 右键菜单补齐生效）+ 真机测出 1 个 P1
+
+**来源**：用户「按你的推荐去做」（发 2.9.2）；期间先要求做 `GET /docs/fonts`，
+17:14 撤回（「第四点不需要去做，我看错了，第四点回退」），已整文件删除 + 恢复 HEAD。
+随后追加「不要只单测」——于是把 2.9.2 编译成可执行文件、真启动、用真实令牌打 HTTP。
+
+**真机发现的 P1**：`GET /api/v1/snapshots/{name}`（读单个快照）没有专门 perm 规则，
+落进 `/snapshots` 前缀兜底 → `write:snapshot` + `dangerous=true`。表现为「插件只想读
+一份快照导出，却被判要重大操作授权」。单测抓不到（路由一致性测试只验「有权限 + 权限名
+合法」）。修：补 `GET if p.starts_with("/snapshots/")` 规则；并新增横切测试
+`get_routes_never_require_write_perms`——遍历所有 GET 路由断言 perm 不以 `write:` 开头。
+
+**顺带清理**：删 `snapshot::apply`（2.9.2 改 `apply_with` 后无人调用，留着是一条死代码
+warning，会把 G4 警告数从 13 推到 14）；`fonts.rs` 注释里的 `snapshot::apply` 同步改名。
+
+**涉及文件**：`src-tauri/src/api.rs`、`src-tauri/src/services/snapshot.rs`、
+`src-tauri/src/services/fonts.rs`、`package.json`、`src-tauri/{tauri.conf.json,Cargo.toml,Cargo.lock}`、
+`CHANGELOG.md`、`CHANGELOG-agent.md`、`STATE.md`、`docs/qa/2.9.2-acceptance.md`（新）、
+任务卡 `2026-12-01-release-2-9-2`（新）、spec `.spec/release-2-9-2`（新）
+
+**门禁**：G1 OK · G2 ✓ 6.14s · G3 1061/1060/0/1 · G4 Finished（13/12 基线同数）·
+G5 363/0/16 · G6 FAIL 0 · G7 on · M1 通过（5 / 7 文件，分两次提交）· M2/M3 PASS ·
+M6 PASS · M10 81 · M11 无失效 · M15 slow（S1/S4/S5/S6/S7）· spec 通过
+
+**踩到的坑（留给下一次）**
+
+1. **「读端点要写权限」是单测盲区**：逐条断言只能验「这条路由有权限、权限名合法」，
+   验不出「一个 GET 却要 write:xxx」。必须用横切规则（所有 GET 不许 write）才能一网打尽。
+2. **M1 是按整份 diff 判的**：发版卡与功能卡混在工作区时，哪张卡都过不了。正确做法是
+   分两次提交 —— 先把功能修复 stash 掉单独过检提交，再 pop 发版文件过检。
+   功能卡用 `--no-untracked` 排除尚未纳管的发版卡/spec 文件。
+3. **别让「删掉旧入口」把警告数顶上去**：`apply` → `apply_with` 改名后忘了删旧函数，
+   G4 警告从 13 变 14。基线同数是发版前的硬要求，改完就跑一遍 `--all-targets`。
+
 ## 2026-12-01 · 本地 API 补齐右键菜单动作 + 面板 1.5.1/1.5.2
 
 **来源**：用户给 `PERMISSION-REQUEST.md`（插件 FM-FONT-SNIFF 的权限申请单）+「将软件所有地方的右键菜单的权限都打开，
