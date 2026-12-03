@@ -610,6 +610,30 @@ export function QuickBar() {
     return () => document.body.classList.remove("qb-mode");
   }, []);
 
+  /**
+   * 细线（bar）阶段整页彻底透明（用户 2026-12-03 报的 bug，不是审美）。
+   *
+   * 现象：按 Alt+` 进速览时，屏幕上会滑下一条白色发光的「胶囊」（约 472×12 的白色圆角
+   * 横条，里面一根灰线）。从标题栏按钮进速览看不到 —— 按钮路径落在 34px 提示条，
+   * 外壳本来就该有底色。
+   *
+   * 根因：热键路径（`openQuickbarPanel` → `enterQuickbar`，`enterQuickbarAsLine`）
+   * 把窗口直接落成 12px 细线并以 bar 阶段接管，但这一段仍处在 `morph`（形变）里，
+   * `body.is-morphing` 还在 —— 于是 `app.css` 里那条给形变垫底的
+   * `body.qb-mode.is-morphing #root { background: var(--qb-bg) }`（浅色主题是 #fafaf8）
+   * 把整块 12px 视口刷成了速览底色：窗口里那根灰线（`.qb-grip-bar`，bar 阶段摊到 100% 宽）
+   * 就正好躺在这条白底上 = 用户看到的白胶囊。
+   *
+   * 修法：细线阶段给 body 挂 `qb-line-mode`，CSS 用它把 #root 的垫底让成透明
+   * （见 `app.css` 里紧跟 `body.is-morphing #root` 之后那条规则）。
+   * **不动 morph 的时序，也不动 `is-morphing` 的语义** —— 完整界面 ↔ 速览的形变
+   * 仍然需要那块垫底，只有「整窗就是一条线」的时候才该看不见它。
+   */
+  useEffect(() => {
+    document.body.classList.toggle("qb-line-mode", docked && phase === "bar");
+    return () => document.body.classList.remove("qb-line-mode");
+  }, [docked, phase]);
+
   // 速览界面不接收拖放导入：拖放事件是窗口级的，这里挂一个空监听把它吃掉。
   // 速览是查名字 / 复制的浮层，把字体文件拖进来就开始装字体完全是意外行为。
   useEffect(() => {

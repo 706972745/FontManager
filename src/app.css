@@ -6402,6 +6402,21 @@ body.is-dragging textarea {
 }
 
 /**
+ * 入场 / 退场形变期间**不要显示抓手线**（用户 2026-12-03 口径 E，两个入口都算）。
+ *
+ * 这两个时刻窗口正在被原生形变线程改写尺寸，内容还没落位：此刻窗口里只该出现
+ * 「面板本身」或者什么都没有。先冒出一根 1px 的灰线（再被面板盖住 / 缩走）看起来
+ * 就是一次多余的闪烁 —— 按钮入口（34px 提示条）和快捷键入口（12px 细线）都踩得到。
+ * 抓手线等落位后（`is-morphing` 撤掉）再出现，起点和落点就都干净了。
+ *
+ * 只隐藏**线**、不动 `.qb-grip` 那一格的布局高度（12px）：那一格是 grid + place-items:center，
+ * 收掉高度会让它下面的提示行 / 顶栏整体往上跳 12px，落位时再跳回来 —— 比线闪一下更难看。
+ */
+body.qb-mode.is-morphing .qb-grip-bar {
+  opacity: 0;
+}
+
+/**
  * 收起态：窗口已经窄成一小段，抓手条要铺满整个窗口宽度，
  * 横线本身就是这条 5px 的实心线（上下留一点透明余量给鼠标当靶子）。
  */
@@ -6480,6 +6495,29 @@ body.is-dragging textarea {
 .qb-frame[data-dock-phase="hint"] {
   border-radius: var(--qb-radius, 8px);
 }
+
+/**
+ * 兜底视觉：收起态的外壳**不许被窗口拉长**。
+ *
+ * 上面那组规则写的是 `height: 100%` —— 窗口多高，这块白底就画多高。万一窗口尺寸
+ * 被改大了（用户拖了边沿、原生 `setResizable` 那一下被系统拒掉），屏幕上就会出现
+ * 「一整块白底 + 一圈边框」（用户 2026-12-03 的截图）。这里把它夹回收起高度：
+ * 就算尺寸真的被改了，窗口里也只剩顶部那 34 / 12px，其余是透明 —— 观感退化成
+ * 「贴在顶上的一条」，不会是白块。
+ *
+ * 数字与 `useQuickbarDock.ts` 的 `DOCK_HEIGHT_HINT` / `DOCK_HEIGHT_BAR` 一致
+ * （CSS 读不到 TS；契约测试 `tests/quickbarFixContract.test.ts` 会回来比这两行）。
+ *
+ * `:not([data-anim="true"])` 不能省：展开 / 收起动画期间窗口高度还没落定，
+ * 外壳高度由 `animateHeight` 逐帧写入（同时挂 `data-anim="true"`）。在这里夹一刀会把
+ * 动画的内容从底部裁掉 —— 收起方向的末段尤其明显（面板收到一半突然被切平）。
+ */
+.qb-frame[data-dock-phase="hint"]:not([data-anim="true"]) {
+  max-height: 34px;
+}
+.qb-frame[data-dock-phase="bar"]:not([data-anim="true"]) {
+  max-height: 12px;
+}
 /* html/body 全程透明（见文件顶部），速览不再需要按 qb-mode / 收起阶段切换底色。 */
 /**
  * 贴顶最小化：内容先向上卷走 + 淡出，随后窗口直接消失。
@@ -6529,6 +6567,32 @@ body.is-morphing #root,
 body.ui-fade-out #root {
   background: var(--canvas);
   border-radius: var(--qb-radius);
+}
+
+/**
+ * 细线（bar）阶段的整页透明（用户 2026-12-03 报的 bug，不是审美）。
+ *
+ * 现象：按 Alt+` 进速览时，屏幕上会滑下一条白色发光的「胶囊」（约 472×12 的白条，
+ * 里面一根灰线）。从标题栏按钮进速览没有 —— 按钮路径落在 34px 提示条，外壳本来该有底色。
+ *
+ * 根因：热键路径把窗口直接落成 12px 细线并以 bar 阶段接管（`enterQuickbarAsLine`），
+ * 但这一段仍在 `morph` 里，`body.is-morphing` 还在，于是上面那条
+ * `body.qb-mode.is-morphing #root { background: var(--qb-bg) }` 把整块 12px 视口
+ * 刷成了速览底色（浅色主题 #fafaf8）——bar 阶段摊到 100% 宽的那根灰线
+ * （`.qb-grip-bar`）正好躺在这条白底上，就是用户看到的白胶囊。
+ *
+ * 修法：`QuickBar.tsx` 在 `docked && phase === "bar"` 时给 body 挂 `qb-line-mode`，
+ * 这里在细线阶段把 #root 的垫底让成透明。**不删上面那条垫底规则**：
+ * 完整界面 ↔ 速览的形变帧仍然依赖它（窗口比内容大的那几帧要有一块颜色），
+ * 只有「整窗就是一条线」的时候不该看得见它。
+ *
+ * 特异性说明：第一条选择器 = 1 个 id + 3 个类，压过
+ * `body.qb-mode.is-morphing #root`（1 个 id + 2 个类）；第二条（不带 is-morphing）
+ * 虽然与它同权重，但位置在本文件更后面，同样赢。**别把这条挪到那两条前面去。**
+ */
+body.qb-mode.qb-line-mode.is-morphing #root,
+body.qb-mode.qb-line-mode #root {
+  background: transparent;
 }
 
 
@@ -6906,9 +6970,18 @@ body.ui-fade-out .app-frame {
 .qb-btn-on {
   color: var(--qb-accent);
 }
+/**
+ * 速览右上角的关闭按钮：hover 与主界面标题栏关闭逐字同口径
+ * （`.titlebar-controls .tc-close:hover`，见本文件上方 156 行附近）。
+ * 用户 2026-12-03 口径：「应该和主页面的关闭一样，不应该是红色」。
+ *
+ * `--error` 在速览用的这套主题里是灰度（tokens.css 里浅色 #3f3f46 / 深色 #d4d4d8），
+ * 所以这里不再出现「速览是红、主界面是灰」的错位。
+ * **别再把硬编码的 #ef4444 加回来** —— 它只在这一个按钮上出现，主题一换就跟主界面分叉。
+ */
 .qb-btn-close:hover {
-  background: color-mix(in srgb, #ef4444 16%, transparent);
-  color: #ef4444;
+  background: color-mix(in srgb, var(--error) 18%, transparent);
+  color: var(--error);
 }
 
 /* 第二行：可编辑预览文字 + 字号滑杆 + 筛选（全部去框，只留一条下划线） */

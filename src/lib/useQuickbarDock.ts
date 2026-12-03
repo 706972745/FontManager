@@ -1180,6 +1180,14 @@ export function useQuickbarDock(enabled: boolean): QuickbarDockState {
       setDocked(true);
       setContentHeight(null);
       if (asLine) {
+        /*
+         * 这里**同步**挂一次 qb-line-mode，不等 QuickBar 的 passive effect。
+         * 热键入场时 `adoptDock()` 的 resolve 比 React 那次 effect 早一个提交，
+         * 只靠「窗口还在屏幕外」的那点余量兜；主线程被首屏上千张字体卡渲堵住时，
+         * 理论上还能看到 1~2 帧白底。同步挂上就把这一格也消掉（classList 幂等，
+         * QuickBar 的 effect 仍负责后续 by-state 增删与卸载清理）。
+         */
+        document.body.classList.add("qb-line-mode");
         // 细线态是常驻入口：解锁「靠近就展开」，别让热键那条路径万一失败后卡在 12px 没人能叫出来
         shrinkWindowHints();
         void ipc.setDockSensor(true).catch(() => {});
