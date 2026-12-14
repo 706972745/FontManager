@@ -760,7 +760,7 @@ test("E. parseInstallLocations: 真实 reg query 输出里只认带 InstallLocat
     "",
     "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{D4}",
     "    DisplayName    REG_SZ    FontManager",
-    "    InstallLocation    REG_SZ    C:\\Program Files\\FontManager",
+    '    InstallLocation    REG_SZ    "C:\\Program Files\\FontManager"',
     "",
   ].join("\r\n");
   assert.deepEqual(
