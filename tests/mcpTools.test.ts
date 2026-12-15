@@ -762,11 +762,19 @@ test("E. parseInstallLocations: 真实 reg query 输出里只认带 InstallLocat
     "    DisplayName    REG_SZ    FontManager",
     '    InstallLocation    REG_SZ    "C:\\Program Files\\FontManager"',
     "",
+    "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{E5}",
+    "    DisplayName    REG_SZ    FontManager",
+    "    InstallLocation    REG_SZ    D:\\Tools\\FontManager",
+    "",
   ].join("\r\n");
   assert.deepEqual(
     parseInstallLocations(text),
-    ["E:\\Users\\me\\Desktop\\FontManager", "C:\\Program Files\\FontManager"],
-    "只有 DisplayName 没有 InstallLocation 的干扰块不能被当成命中；非 FontManager 的 InstallLocation 也不能要"
+    [
+      "E:\\Users\\me\\Desktop\\FontManager",
+      "C:\\Program Files\\FontManager",
+      "D:\\Tools\\FontManager",
+    ],
+    "带引号与不带引号的 InstallLocation 都要去掉外层引号；只有 DisplayName 的干扰块和非 FontManager 的 InstallLocation 都不能要"
   );
   assert.deepEqual(parseInstallLocations(""), []);
   assert.deepEqual(parseInstallLocations("no key header here"), []);
