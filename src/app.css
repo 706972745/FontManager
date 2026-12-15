@@ -5068,11 +5068,18 @@ h2.detail-title.copy-name {
 }
 .tour-dots {
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 3px;
+  /* 导览 19 步后，19 颗圆点（167px）加按钮组放不进卡片 302px 的内宽。
+     圆点缩到 4px + 3px 间距（19 颗 = 130px）刚好单行；更长的语言文案下仍可折行。
+     按钮组和文字一律不缩 —— 否则中文会被挤成一字一行（Issue #2）。 */
+  flex: 1 1 0;
+  min-width: 0;
+  align-content: center;
 }
 .tour-dot {
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
   background: rgba(var(--ink-rgb), 0.15);
   transition: background var(--t-quick) ease, transform var(--t-quick) ease;
@@ -5086,6 +5093,7 @@ h2.detail-title.copy-name {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 .tour-skip {
   font-size: var(--fs-11);
@@ -5093,6 +5101,8 @@ h2.detail-title.copy-name {
   color: var(--text-tertiary);
   padding: 6px 8px;
   border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: color var(--t-quick) ease;
 }
 .tour-skip:hover {
@@ -5101,12 +5111,15 @@ h2.detail-title.copy-name {
 .tour-btn {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   padding: 7px 10px;
   border-radius: 5px;
   font-size: var(--fs-13);
   font-weight: 500;
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
   border: 1px solid rgba(var(--ink-rgb), 0.08);
   background: var(--e1);
   transition: background var(--t-quick) ease, color var(--t-quick) ease;
