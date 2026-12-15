@@ -4,6 +4,26 @@ All notable changes to FontManager are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.9.4] — 2026-12-15
+
+### 修复
+
+- **首次启动导览卡片底部的「跳过 / 上一步 / 下一步」按钮不再被挤成一字一行**。导览步骤
+  变多以后，底部一排进度圆点会占满整行，三个按钮被压到只剩一个字的宽度，中文只能竖着
+  一个字一行地折。现在圆点缩小了一点、放不下时可以自己换行，按钮则始终保住了完整的
+  文字宽度（感谢 @powersee 在 [Issue #2](https://github.com/706972745/FontManager/issues/2)
+  的反馈）。
+- **MCP 在 Windows 上也能自动找到程序里的 `api.json`**：有些机器注册表的卸载信息里，
+  安装路径被连外层双引号一起写了进去（形如 `"C:\Program Files\FontManager"`），
+  以前会把引号也算进路径，于是找不到程序目录、连不上本地 API。现在读取时会先把成对的
+  双引号去掉，路径带不带引号都能定位到（感谢 @Harukakka89 的
+  [PR #3](https://github.com/706972745/FontManager/pull/3)）。
+
+### 说明
+
+- 这两处都补了自动化测试：一处盯住导览底部「按钮不再被压成一字一行」，
+  一处同时覆盖注册表路径带引号与不带引号两种写法。
+
 ## [2.9.3] — 2026-12-03
 
 ### 修复
