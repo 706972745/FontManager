@@ -197,7 +197,10 @@ export function parseInstallLocations(text) {
     const name = m[1].trim();
     const value = m[2].trim();
     if (/^DisplayName$/i.test(name)) block.displayName = value;
-    else if (/^InstallLocation$/i.test(name)) block.installLocation = value;
+    else if (/^InstallLocation$/i.test(name)) {
+      // Windows 卸载项可能把外层双引号一起写入安装路径。
+      block.installLocation = value.replace(/^"(.*)"$/, "$1");
+    }
   }
   flush();
   return out;
